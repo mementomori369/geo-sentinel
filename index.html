@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GEO-SENTINEL // 特務防災監視コンソール</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Hidden SVG GPU ColorMatrix Filters (Zero CPU loop, 60fps instant neon re-coloring) -->
+  <svg width="0" height="0" style="position:absolute;pointer-events:none;" aria-hidden="true">
+    <defs>
+      <filter id="gpu-map-neon" color-interpolation-filters="sRGB">
+        <feColorMatrix id="matrix-map-neon" type="matrix"
+          values="-0.48 -0.94 -0.18 0 1.48
+                  -0.02 -0.04 -0.01 0 0.06
+                  -0.08 -0.16 -0.03 0 0.25
+                   0     0     0    1 0" />
+      </filter>
+      <filter id="gpu-hazard-flood" color-interpolation-filters="sRGB">
+        <feColorMatrix type="matrix"
+          values="0 0 0 0 0
+                 -0.18 -0.35 -0.07 0 1.05
+                 -0.15 -0.30 -0.05 0 1.15
+                  0     0     0    1 0" />
+      </filter>
+      <filter id="gpu-hazard-debris" color-interpolation-filters="sRGB">
+        <feColorMatrix type="matrix"
+          values="-0.15 -0.28 -0.05 0 1.05
+                  -0.10 -0.20 -0.04 0 0.58
+                  -0.05 -0.10 -0.02 0 0.25
+                   0     0     0    1 0" />
+      </filter>
+      <filter id="gpu-hazard-steep" color-interpolation-filters="sRGB">
+        <feColorMatrix type="matrix"
+          values="-0.12 -0.22 -0.04 0 0.85
+                  -0.08 -0.14 -0.03 0 0.36
+                  -0.04 -0.08 -0.02 0 0.18
+                   0     0     0    1 0" />
+      </filter>
+      <filter id="gpu-hazard-tsunami" color-interpolation-filters="sRGB">
+        <feColorMatrix type="matrix"
+          values="-0.03 -0.06 -0.01 0 0.15
+                  -0.12 -0.22 -0.04 0 0.55
+                  -0.15 -0.30 -0.05 0 1.15
+                   0     0     0    1 0" />
+      </filter>
+      <filter id="gpu-hazard-hightide" color-interpolation-filters="sRGB">
+        <feColorMatrix type="matrix"
+          values="0 0 0 0 0
+                 -0.15 -0.30 -0.05 0 1.12
+                 -0.12 -0.24 -0.04 0 0.88
+                  0     0     0    1 0" />
+      </filter>
+      <filter id="gpu-hazard-keycolor" color-interpolation-filters="sRGB">
+        <feColorMatrix id="matrix-hazard-key" type="matrix"
+          values="-0.18 -0.35 -0.07 0 1.15
+                  -0.01 -0.02 -0.01 0 0.05
+                  -0.04 -0.08 -0.02 0 0.22
+                   0     0     0    1 0" />
+      </filter>
+    </defs>
+  </svg>
+
+  <div id="app-shell" class="app-shell">
+    <div class="bg-grid-overlay"></div>
+    <div id="top-hazard-bar" class="hazard-stripe-bar"></div>
+
+    <!-- Sleek Command Header -->
+    <header class="titlebar">
+      <div class="titlebar-left">
+        <!-- Pixel-Perfect Centered SVG Hexagon Emblem -->
+        <div class="brand-emblem">
+          <svg class="emblem-hex-svg" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <polygon points="12,1.5 21.1,6.75 21.1,17.25 12,22.5 2.9,17.25 2.9,6.75" fill="currentColor" />
+          </svg>
+        </div>
+        <div class="brand-block">
+          <span class="brand-title eva-condense">GEO-SENTINEL</span>
+          <div class="live-ticker-row">
+            <span id="ws-dot" class="live-dot connecting"></span>
+            <span id="ws-status-pill" class="live-text">P2P 震度5弱+実監視</span>
+            <span id="live-clock" class="live-clock">00:00:00</span>
+            <span id="rain-status-pill" class="live-rain">気象:待機</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="titlebar-center no-drag">
+        <div class="search-box">
+          <input id="address-input" type="text" placeholder="郵便番号・住所を入力" />
+          <!-- Strict Order: 検索解析(赤) → 現在地 → 地点解析 (Larger crisp text) -->
+          <button id="btn-search" class="btn-search-red eva-condense" title="入力した郵便番号・住所を解析">検索解析</button>
+          <button id="btn-locate" class="btn-action-lg" title="OS位置情報で現在地を取得">◎ 現在地</button>
+          <button id="btn-pick-map" class="btn-action-lg" title="地図上をクリックして任意の地点を解析">⌖ 地点解析</button>
+        </div>
+
+        <!-- Dynamic 1~3 Bases Bar -->
+        <div class="bases-toolbar">
+          <div id="base-slots-container" class="preset-group"></div>
+          <button id="btn-add-base" class="icon-btn" title="拠点を追加（最大3拠点）">＋</button>
+          <button id="btn-save-base" class="icon-btn" title="現在の地点を選択中の拠点に登録">登録</button>
+          <button id="btn-clear-base" class="icon-btn btn-clear-subtle" title="選択中の拠点の登録を解除">解除</button>
+        </div>
+      </div>
+
+      <div class="titlebar-right no-drag">
+        <!-- Prominent High-Visibility Emergency Stockpile & Action Button -->
+        <button id="btn-kit-open" class="btn-kit-prominent eva-condense" title="非常時行動ガイド・備蓄チェックリスト（オフライン対応）">⚠ 備蓄・行動</button>
+        <button id="btn-weather-toggle" class="btn-weather-tactical eva-condense" title="選択地点の天気予報ウィンドウを表示/隠す">☀ 天気予報</button>
+        <button id="btn-mute" class="icon-btn" title="警報音 ミュート切替">🔊</button>
+        <button id="btn-compact" class="icon-btn" title="コンパクト常駐モード">◱</button>
+        <button id="btn-pdf-open" class="btn-outline eva-condense" title="A4・1枚チェックシートPDF出力">PDF</button>
+        <div class="win-controls">
+          <button id="win-min" class="win-btn" title="最小化">─</button>
+          <button id="win-max" class="win-btn" title="最大化">□</button>
+          <button id="win-hide" class="win-btn win-close" title="メニューバーに格納">✕</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- LEFT DOCK: 4 Separate Disaster Tabs [災害 / 津波 / 地震 / 雨雲] + Settings Gear -->
+      <aside class="panel panel-left">
+        <nav class="tab-bar tab-bar-left">
+          <button class="tab-btn active" data-panel="left" data-tab="left-hazard">災害</button>
+          <button class="tab-btn" data-panel="left" data-tab="left-tsunami">津波</button>
+          <button class="tab-btn" data-panel="left" data-tab="left-seismic">地震</button>
+          <button class="tab-btn" data-panel="left" data-tab="left-rain">雨雲</button>
+          <button class="tab-btn tab-gear" data-panel="left" data-tab="left-visual" title="表示・地図・音量設定">⚙</button>
+        </nav>
+
+        <!-- TAB 1: 災害 (Hazard Layers + Nationwide Sea-Level Rise) -->
+        <div id="left-hazard" class="tab-pane active">
+          <section class="block">
+            <div class="block-head">
+              <h2 class="section-heading eva-condense"><span class="eva-lead">災</span>害危険区域</h2>
+              <span class="badge">戦術描画</span>
+            </div>
+            <div class="mode-switch-row">
+              <button id="btn-hmode-cat" class="mode-pill active">種別カラー</button>
+              <button id="btn-hmode-key" class="mode-pill">基調色統一</button>
+            </div>
+            <div class="control-row">
+              <label>レイヤー透過 <span id="hazard-opacity-val" class="val-accent">72%</span></label>
+              <input id="hazard-opacity-slider" type="range" min="15" max="100" value="72" />
+            </div>
+            <div class="layer-list">
+              <label class="toggle-item"><input type="checkbox" id="layer-flood" /><span class="legend-dot" style="background:#00d9ff"></span><span>洪水浸水想定 (水色)</span></label>
+              <label class="toggle-item"><input type="checkbox" id="layer-debris" /><span class="legend-dot" style="background:#d97736"></span><span>土砂災害・土石流 (茶)</span></label>
+              <label class="toggle-item"><input type="checkbox" id="layer-steep" /><span class="legend-dot" style="background:#a64b2a"></span><span>土砂災害・急傾斜 (濃茶)</span></label>
+              <label class="toggle-item"><input type="checkbox" id="layer-tsunami" /><span class="legend-dot" style="background:#1a75ff"></span><span>津波浸水想定 (青)</span></label>
+              <label class="toggle-item"><input type="checkbox" id="layer-hightide" /><span class="legend-dot" style="background:#00ffc8"></span><span>高潮浸水想定 (翠)</span></label>
+              <label class="toggle-item"><input type="checkbox" id="layer-landform" /><span class="legend-dot" style="background:#c084fc"></span><span>地形分類・地盤 (液状化)</span></label>
+              <label class="toggle-item"><input type="checkbox" id="layer-relief" /><span class="legend-dot" style="background:#94a3b8"></span><span>陰影起伏図 (高低差)</span></label>
+            </div>
+            <div class="depth-legend">
+              <span>浸水目安:</span>
+              <span class="dl-chip" style="opacity:0.45">〜0.5m</span>
+              <span class="dl-chip" style="opacity:0.7">1〜3m(1F)</span>
+              <span class="dl-chip" style="opacity:1">5m+(2F水没)</span>
+            </div>
+          </section>
+
+          <section class="block block-aqua">
+            <div class="block-head">
+              <h2 class="section-heading eva-condense"><span class="eva-lead">全</span>国水位上昇解析</h2>
+              <span class="badge badge-aqua">DEM実標高</span>
+            </div>
+            <label class="toggle-item" style="margin-bottom:10px;">
+              <input type="checkbox" id="layer-sealevel" />
+              <span>海面上昇・水没範囲を表示</span>
+            </label>
+            <div class="control-row">
+              <label>想定水位上昇 <span id="sealevel-val" class="val-aqua">+5.0 m</span></label>
+              <input id="sealevel-slider" type="range" min="0" max="100" step="0.5" value="5" />
+            </div>
+            <div class="chip-row">
+              <button class="mini-preset sea-preset" data-m="2">+2m</button>
+              <button class="mini-preset sea-preset active" data-m="5">+5m</button>
+              <button class="mini-preset sea-preset" data-m="10">+10m</button>
+              <button class="mini-preset sea-preset" data-m="30">+30m</button>
+              <button class="mini-preset sea-preset" data-m="60">+60m</button>
+              <button class="mini-preset sea-preset" data-m="100">+100m</button>
+            </div>
+            <div class="btn-grid" style="margin-top:10px;">
+              <button id="btn-sea-play" class="btn-aqua">上昇再生</button>
+              <button id="btn-sea-japan" class="btn-muted">全国俯瞰</button>
+            </div>
+            <div id="sealevel-home-status" class="telemetry-mini">拠点標高比較: 地点解析後に自動判定</div>
+          </section>
+        </div>
+
+        <!-- TAB 2: 津波 (Tsunami Wave Simulator + Highest-Point Escape & Wave Height Check) -->
+        <div id="left-tsunami" class="tab-pane">
+          <section class="block block-tsunami">
+            <div class="block-head">
+              <h2 class="section-heading eva-condense"><span class="eva-lead">津</span>波波源シミュレーター</h2>
+              <span class="badge badge-aqua">到達検証</span>
+            </div>
+            <p class="block-caption">海域・任意の震源（波源）と想定津波高を設定し、<strong>津波第1波〜第3波の伝播と監視地点への到達予測時間</strong>を事前に検証できます。</p>
+
+            <div class="control-row">
+              <label>想定津波高 <span id="sim-tsunami-label" class="val-aqua">10 m (大津波警報級)</span></label>
+              <div class="shindo-grid" id="tsunami-height-selector">
+                <button class="mini-preset tsunami-sim-hbtn" data-hm="3" data-grade="津波警報級">3m</button>
+                <button class="mini-preset tsunami-sim-hbtn" data-hm="5" data-grade="大津波警報級">5m</button>
+                <button class="mini-preset tsunami-sim-hbtn active" data-hm="10" data-grade="大津波警報級">10m</button>
+                <button class="mini-preset tsunami-sim-hbtn" data-hm="15" data-grade="超巨大津波">15m</button>
+                <button class="mini-preset tsunami-sim-hbtn" data-hm="20" data-grade="超巨大津波">20m</button>
+                <button class="mini-preset tsunami-sim-hbtn" data-hm="30" data-grade="最大クラス">30m</button>
+              </div>
+            </div>
+
+            <label class="toggle-item" style="margin-bottom:12px;">
+              <input type="checkbox" id="sim-tsunami-link-dem" checked />
+              <span>想定津波高のDEM水没範囲を連動表示</span>
+            </label>
+
+            <div class="btn-grid">
+              <button id="btn-sim-tsunami" class="btn-aqua eva-condense">津波シミュレーション</button>
+              <button id="btn-click-tsunami" class="btn-outline eva-condense">地図で波源指定</button>
+            </div>
+            <div class="btn-grid" style="margin-top:8px;">
+              <button id="btn-stop-tsunami" class="btn-muted">津波波紋停止</button>
+              <button id="btn-tsunami-japan-view" class="btn-muted">日本広域</button>
+            </div>
+          </section>
+          <section class="block block-tsunami">
+            <div class="block-head">
+              <h2 class="section-heading eva-condense"><span class="eva-lead">津</span>波最高地点ルート</h2>
+              <span class="badge badge-aqua">直線誘導</span>
+            </div>
+            <p class="block-caption">現在解析中の地点から指定半径内で<strong>最も標高が高い実測地点</strong>を国土地理院DEM標高から探索し、一直線の高台誘導ラインを描画します。</p>
+            <div class="chip-row" style="margin-bottom:10px;">
+              <button class="mini-preset peak-radius-btn" data-km="1.0">半径1km</button>
+              <button class="mini-preset peak-radius-btn active" data-km="1.5">半径1.5km</button>
+              <button class="mini-preset peak-radius-btn" data-km="2.5">半径2.5km</button>
+            </div>
+            <div class="btn-grid">
+              <button id="btn-tsunami-peak" class="btn-aqua eva-condense">最高地点ライン起動</button>
+              <button id="btn-tsunami-clear" class="btn-muted">ライン解除</button>
+            </div>
+            <div id="tsunami-peak-info" class="telemetry-mini">待機中 // 起動で最高地点を自動探索</div>
+          </section>
+
+          <section class="block block-aqua">
+            <div class="block-head">
+              <h2 class="section-heading eva-condense"><span class="eva-lead">浸</span>水・津波高チェック</h2>
+              <span class="badge badge-aqua">連動確認</span>
+            </div>
+            <p class="block-caption">津波浸水想定区域と、想定津波高による実標高ベースの水没範囲をワンクリックで確認できます。</p>
+            <label class="toggle-item" style="margin-bottom:12px;">
+              <input type="checkbox" id="layer-tsunami-mirror" />
+              <span>津波浸水想定レイヤーを重ねる</span>
+            </label>
+            <div class="sub-label" style="margin-top:0;">想定津波高シミュレーション (DEM標高)</div>
+            <div class="chip-row">
+              <button class="mini-preset tsunami-wave-btn" data-m="3">津波3m</button>
+              <button class="mini-preset tsunami-wave-btn" data-m="5">津波5m</button>
+              <button class="mini-preset tsunami-wave-btn" data-m="10">津波10m</button>
+              <button class="mini-preset tsunami-wave-btn" data-m="20">津波20m</button>
+            </div>
+            <button id="btn-tsunami-sea-off" class="btn-muted" style="width:100%; margin-top:8px;">水没表示を解除</button>
+            <div id="tsunami-elev-compare" class="telemetry-mini">拠点標高: 地点解析後に自動判定</div>
+          </section>
+        </div>
+
+        <!-- TAB 3: 地震 (Serious P/S-Wave Arrival Simulator + Real P2P 5+ Monitoring & Official History) -->
+        <div id="left-seismic" class="tab-pane">
+          <section class="block block-alert">
+            <div class="block-head">
+              <h2 class="section-heading eva-condense"><span class="eva-lead">地</span>震波シミュレーター</h2>
+              <span class="badge">到達検証</span>
+            </div>
+            <p class="block-caption">震源と想定震度・深さを設定し、<strong>P波(初期微動)・S波(主要動)の伝播と監視地点への到達秒数</strong>を事前に検証できます。</p>
+
+            <div class="control-row">
+              <label>想定震度 <span id="sim-shindo-label" class="val-accent">震度6強 (M7.3)</span></label>
+              <div class="shindo-grid" id="shindo-selector">
+                <button class="mini-preset shindo-btn" data-shindo="3" data-mag="5.2">3</button>
+                <button class="mini-preset shindo-btn" data-shindo="4" data-mag="5.8">4</button>
+                <button class="mini-preset shindo-btn" data-shindo="5弱" data-mag="6.3">5弱</button>
+                <button class="mini-preset shindo-btn" data-shindo="5強" data-mag="6.7">5強</button>
+                <button class="mini-preset shindo-btn" data-shindo="6弱" data-mag="7.0">6弱</button>
+                <button class="mini-preset shindo-btn active" data-shindo="6強" data-mag="7.3">6強</button>
+                <button class="mini-preset shindo-btn" data-shindo="7" data-mag="8.0">7</button>
+              </div>
+            </div>
+
+            <div class="control-row">
+              <label>震源の深さ <span id="sim-depth-val" class="val-accent">20 km</span></label>
+              <input id="sim-depth-slider" type="range" min="10" max="100" step="10" value="20" />
+            </div>
+
+            <div class="btn-grid">
+              <button id="btn-sim-quake" class="btn-danger eva-condense">シミュレーション開始</button>
+              <button id="btn-click-quake" class="btn-outline eva-condense">地図で震源指定</button>
+            </div>
+            <div class="btn-grid" style="margin-top:8px;">
+              <button id="btn-stop-quake" class="btn-muted">波紋・警報停止</button>
+              <button id="btn-japan-view" class="btn-muted">日本広域</button>
+            </div>
+          </section>
+
+          <section class="block">
+            <div class="block-head">
+              <h2 class="section-heading eva-condense"><span class="eva-lead">実</span>測監視・公式履歴</h2>
+              <span class="badge">震度5弱+</span>
+            </div>
+            <div class="p2p-rule-box">
+              <div><strong>自動反応:</strong> P2P公式発表 <b>最大震度5弱以上</b> のみ自動発報</div>
+              <div id="p2p-heartbeat">同期サイクル: 1.0秒 LIVE監視中</div>
+            </div>
+            <button id="btn-refresh-quakes" class="btn-outline" style="width:100%; margin-top:9px;">最新の公式地震履歴を更新</button>
+            <div id="quake-history-list" class="quake-history-list" style="margin-top:10px;">
+              <div class="empty-msg">気象庁・P2P公式の最新地震履歴を取得中...</div>
+            </div>
+          </section>
+        </div>
+
+        <!-- TAB 4: 雨雲 (Dedicated JMA High-Resolution Rain Radar) -->
+        <div id="left-rain" class="tab-pane">
+          <section class="block block-aqua">
+            <div class="block-head">
+              <h2 class="section-heading eva-condense"><span class="eva-lead">降</span>雨レーダー監視</h2>
+              <span class="badge badge-aqua">気象庁LIVE</span>
+            </div>
+            <p class="block-caption">気象庁の高解像度降水ナウキャスト（過去実況〜最大1時間先予測）を地図上でループ再生し、監視地点の降雨を検知します。</p>
+            <div class="layer-list">
+              <label class="toggle-item"><input type="checkbox" id="layer-rain" /> <span>高解像度雨雲アニメ (実況〜予測)</span></label>
+              <label class="toggle-item"><input type="checkbox" id="layer-rain-particles" /> <span>降雨パーティクルオーバーレイ</span></label>
+            </div>
+            <div class="detail-box" id="rain-frame-time" style="margin-top:12px;">状態: 待機中</div>
+            <div class="telemetry-mini" id="rain-local-mm">監視地点の現在降水量: 未計測（雨雲ONまたは再計測で取得）</div>
+            <button id="btn-rain-check-now" class="btn-aqua" style="width:100%; margin-top:10px;">監視地点の現在降水量を即時計測</button>
+          </section>
+        </div>
+
+        <!-- TAB 5 (Gear): 表示・地図・音量設定 -->
+        <div id="left-visual" class="tab-pane">
+          <section class="block">
+            <div class="block-head">
+              <h2 class="section-heading eva-condense"><span class="eva-lead">地</span>図スタイル</h2>
+              <span class="badge">GPU高速</span>
+            </div>
+            <div class="mode-switch-3">
+              <button id="btn-map-minimal" class="mode-pill active">ネオン簡素</button>
+              <button id="btn-map-neon" class="mode-pill">ネオン精密</button>
+              <button id="btn-map-dark" class="mode-pill">ダーク標準</button>
+            </div>
+            <div class="control-row" style="margin-bottom:10px;">
+              <label>ネオン発光強度 <span id="neon-boost-val" class="val-accent">135%</span></label>
+              <input id="neon-boost-slider" type="range" min="80" max="220" step="5" value="135" />
+            </div>
+            <div style="padding-top:10px; border-top:1px solid var(--line-subtle);">
+              <label class="toggle-item" style="margin-bottom:8px;">
+                <input type="checkbox" id="toggle-orig-map" />
+                <span>元の日本地図を下層に表示 (市町村入)</span>
+              </label>
+              <div class="control-row" style="margin-bottom:0;">
+                <label>元の日本地図 透過度 <span id="orig-map-opacity-val" class="val-accent">45%</span></label>
+                <input id="orig-map-opacity-slider" type="range" min="10" max="100" step="5" value="45" />
+              </div>
+            </div>
+          </section>
+
+          <section class="block">
+            <div class="block-head">
+              <h2 class="section-heading eva-condense"><span class="eva-lead">画</span>面・基調色</h2>
+              <span class="badge">VIVID</span>
+            </div>
+            <div class="control-row">
+              <label>基本文字サイズ <span id="font-size-val" class="val-accent">16px</span></label>
+              <div class="font-stepper">
+                <button id="btn-font-down" class="step-btn">A-</button>
+                <input id="font-size-slider" type="range" min="12" max="22" step="1" value="16" />
+                <button id="btn-font-up" class="step-btn">A+</button>
+              </div>
+            </div>
+            <div class="control-row">
+              <label>背景透過度 <span id="bg-alpha-val">88%</span></label>
+              <input id="bg-alpha-slider" type="range" min="25" max="98" value="88" />
+            </div>
+            <div class="control-row">
+              <label>全体不透明度 <span id="win-opacity-val">100%</span></label>
+              <input id="win-opacity-slider" type="range" min="45" max="100" value="100" />
+            </div>
+
+            <div class="color-block">
+              <div class="color-label-row">
+                <span>基調色 (地図ネオン連動)</span>
+                <input id="color-picker" type="color" value="#ff002b" title="カスタムカラー" />
+              </div>
+              <div class="color-swatches">
+                <button class="swatch active" data-color="#ff002b" style="background:#ff002b" title="CRIMSON RED"></button>
+                <button class="swatch" data-color="#ff5e00" style="background:#ff5e00" title="BLAZE ORANGE"></button>
+                <button class="swatch" data-color="#ffe600" style="background:#ffe600" title="CAUTION YELLOW"></button>
+                <button class="swatch" data-color="#00ff66" style="background:#00ff66" title="ACID GREEN"></button>
+                <button class="swatch" data-color="#00f0ff" style="background:#00f0ff" title="ELECTRIC CYAN"></button>
+                <button class="swatch" data-color="#0066ff" style="background:#0066ff" title="TACTICAL BLUE"></button>
+                <button class="swatch" data-color="#b026ff" style="background:#b026ff" title="EVA-01 PURPLE"></button>
+                <button class="swatch" data-color="#ff00aa" style="background:#ff00aa" title="HYPER MAGENTA"></button>
+                <button class="swatch" data-color="#ff2a85" style="background:#ff2a85" title="HOT PINK"></button>
+                <button class="swatch" data-color="#ffffff" style="background:#ffffff" title="MONOLITH WHITE"></button>
+              </div>
+            </div>
+          </section>
+
+          <section class="block">
+            <div class="block-head">
+              <h2 class="section-heading eva-condense"><span class="eva-lead">音</span>量・警報音</h2>
+              <span class="badge">AUDIO</span>
+            </div>
+            <div class="control-row">
+              <label>マスター音量 <span id="volume-val" class="val-accent">70%</span></label>
+              <input id="volume-slider" type="range" min="0" max="100" step="1" value="70" />
+            </div>
+            <div class="btn-grid">
+              <button id="btn-test-sound" class="btn-outline">音量確認</button>
+              <button id="btn-mute-panel" class="btn-muted">ミュート切替</button>
+            </div>
+          </section>
+        </div>
+      </aside>
+
+      <!-- CENTER STAGE: Ultra-Fast GPU Neon Map Viewport -->
+      <section class="map-stage">
+        <div id="map"></div>
+        <canvas id="fx-canvas" class="fx-canvas"></canvas>
+
+        <div class="stage-corner tl"></div>
+        <div class="stage-corner tr"></div>
+        <div class="stage-corner bl"></div>
+        <div class="stage-corner br"></div>
+
+        <!-- Map Mode Pick Banner (Point Analysis or Epicenter Selection) -->
+        <div id="pick-banner" class="pick-banner hidden">
+          <span id="pick-banner-text">⌖ 地図上の調べたい場所をクリックしてください</span>
+          <button id="btn-pick-cancel" class="btn-muted">解除</button>
+        </div>
+
+        <!-- Giant EVA Point Analysis Verdict Cut-In Overlay -->
+        <div id="verdict-overlay" class="verdict-overlay hidden">
+          <div class="verdict-card">
+            <div class="verdict-stripe"></div>
+            <div class="verdict-body">
+              <div class="verdict-kicker">POINT SAFETY ANALYSIS COMPLETE // 地点安全解析完了</div>
+              <div id="verdict-place" class="verdict-place">対象地点</div>
+              <div class="verdict-main-row">
+                <div id="verdict-rank" class="verdict-rank eva-condense">A</div>
+                <div class="verdict-info-col">
+                  <div id="verdict-title" class="verdict-title eva-condense">安全水準 良好</div>
+                  <div id="verdict-score-line" class="verdict-score-line">総合安全スコア 88 / 100点</div>
+                  <div id="verdict-meta-line" class="verdict-meta-line">標高 --m ／ 最寄退避 ---</div>
+                </div>
+              </div>
+              <div class="verdict-hint">クリックで閉じる</div>
+            </div>
+            <div class="verdict-stripe"></div>
+          </div>
+        </div>
+
+        <!-- Compact mode floating HUD -->
+        <div id="compact-hud" class="compact-hud hidden">
+          <div class="compact-title eva-condense">GEO-SENTINEL // ACTIVE</div>
+          <div id="compact-loc" class="compact-line">監視地点: 未設定</div>
+          <div id="compact-evac" class="compact-line">最寄退避: ---</div>
+          <div id="compact-status" class="compact-line">地震: 異常なし / 気象: 待機</div>
+        </div>
+
+        <!-- Tsunami Highest-Point Floating HUD Banner -->
+        <div id="tsunami-banner" class="tsunami-banner hidden">
+          <div class="tsunami-banner-left">
+            <span class="tsunami-stamp eva-condense">津波高台誘導ライン作動</span>
+            <div id="tsunami-banner-detail" class="tsunami-detail">最高到達点を解析中...</div>
+          </div>
+          <button id="btn-tsunami-banner-close" class="btn-muted">解除</button>
+        </div>
+
+        <!-- Emergency Seismic HUD (Real Shindo 5+ Alert OR User-Initiated Arrival Simulator) -->
+        <div id="quake-banner" class="quake-banner hidden">
+          <div class="quake-stripe-top"></div>
+          <div class="quake-banner-body">
+            <div class="quake-banner-left">
+              <div class="quake-badge-row">
+                <span id="quake-stamp-title" class="eva-alert-stamp eva-condense">緊急地震速報</span>
+                <span id="quake-mode-stamp" class="eva-urgent-pill eva-condense">すぐにげて！・身を守れ</span>
+              </div>
+              <div id="quake-epi-text" class="quake-epi eva-condense">震源: --- / M--- / 深さ --km</div>
+              <div id="quake-dist-text" class="quake-sub-meta">監視拠点までの距離: ---km // P波・S波伝播解析中</div>
+            </div>
+
+            <div class="quake-timers">
+              <div class="timer-block timer-shindo">
+                <div id="quake-shindo-caption" class="timer-label-dark">最大震度</div>
+                <div id="quake-shindo-display" class="shindo-giant">6強</div>
+              </div>
+              <div class="timer-block timer-elapsed">
+                <div class="timer-label">発生後経過時間 // ELAPSED</div>
+                <div id="quake-elapsed" class="elapsed-giant-white">00:00<span class="elapsed-ms">.00</span></div>
+              </div>
+              <div class="timer-block timer-arrival">
+                <div class="timer-label-dark">主要動(S波)到達まで</div>
+                <div id="quake-countdown" class="countdown-nerv">000<span class="cd-dec">.00</span><span class="cd-unit">秒</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="quake-stripe-bottom"></div>
+        </div>
+
+        <!-- Tsunami Simulation HUD Banner (Cyan/Blue Tactical Tsunami Alert) -->
+        <div id="tsunami-sim-banner" class="tsunami-sim-banner hidden">
+          <div class="tsunami-stripe-top"></div>
+          <div class="quake-banner-body">
+            <div class="quake-banner-left">
+              <div class="quake-badge-row">
+                <span class="tsunami-alert-stamp eva-condense">津波到達シミュレーション</span>
+                <span id="tsunami-sim-grade-pill" class="tsunami-urgent-pill eva-condense">大津波警報級 // 高台へ避難</span>
+              </div>
+              <div id="tsunami-sim-epi-text" class="quake-epi eva-condense">波源: --- ／ 想定津波高 10m</div>
+              <div id="tsunami-sim-dist-text" class="tsunami-sub-meta">監視拠点まで ---km // 60倍速シミュレーション再生中</div>
+              <div class="tsunami-banner-actions">
+                <button id="btn-tsunami-sim-escape" class="btn-aqua eva-condense" style="padding:4px 10px; font-size:12px;">▲ 最高地点へ誘導ライン起動</button>
+                <span id="tsunami-sim-elev-verdict" class="tsunami-sub-meta"></span>
+              </div>
+            </div>
+
+            <div class="quake-timers">
+              <div class="timer-block timer-tsunami-height">
+                <div class="timer-label-dark">想定波高</div>
+                <div id="tsunami-sim-height-display" class="shindo-giant" style="color:#041019;">10m</div>
+              </div>
+              <div class="timer-block timer-elapsed" style="border-color:#00f0ff;">
+                <div class="timer-label" style="color:#00f0ff;">発生後経過 (換算) // ELAPSED</div>
+                <div id="tsunami-sim-elapsed" class="elapsed-giant-white">00:00<span class="elapsed-ms">.0</span></div>
+              </div>
+              <div class="timer-block timer-tsunami-arrival">
+                <div class="timer-label-dark">第1波到達予測</div>
+                <div id="tsunami-sim-countdown" class="countdown-nerv">00<span class="cd-unit">分</span>00<span class="cd-unit">秒</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="tsunami-stripe-bottom"></div>
+        </div>
+
+        <!-- Prominent Floating Stop Control (Appears during Earthquake Simulation / Wave Display) -->
+        <div id="quake-stop-floating" class="quake-stop-floating hidden">
+          <button id="btn-quake-stop-floating" class="btn-quake-abort eva-condense">
+            <span class="abort-square">■</span>
+            <span id="quake-stop-label">シミュレーション停止</span>
+            <kbd class="abort-kbd">ESC</kbd>
+          </button>
+        </div>
+
+        <!-- Animated Tactical Point Weather Telemetry HUD (Overflow-Free Responsive + 4-Edge Resize + Drag Move) -->
+        <div id="weather-hud" class="weather-hud hidden">
+          <div id="wh-drag-bar" class="wh-top" title="ドラッグで位置移動">
+            <div class="wh-badge-group">
+              <span class="wh-tag eva-condense">気象テレメトリ</span>
+              <span id="wh-loc-name" class="wh-loc">---</span>
+            </div>
+            <button id="btn-wh-close" class="wh-close-btn" title="閉じる">✕</button>
+          </div>
+
+          <div class="wh-content">
+            <div class="wh-hero">
+              <div class="wh-canvas-box">
+                <canvas id="wh-fx-canvas" class="wh-fx-canvas" width="92" height="76"></canvas>
+              </div>
+              <div class="wh-temp-block">
+                <div class="wh-temp-row">
+                  <span id="wh-temp" class="wh-temp">--.-</span>
+                  <span class="wh-unit">℃</span>
+                </div>
+                <div id="wh-condition" class="wh-condition">気象データ取得中...</div>
+              </div>
+            </div>
+
+            <div class="wh-metrics">
+              <div class="wh-metric">
+                <div class="wh-m-label">湿度 HUM</div>
+                <div id="wh-humidity" class="wh-m-val">--%</div>
+                <div class="wh-bar-track"><div id="wh-bar-hum" class="wh-bar-fill" style="width:0%"></div></div>
+              </div>
+              <div class="wh-metric">
+                <div class="wh-m-label">降水量 RAIN</div>
+                <div id="wh-precip" class="wh-m-val">--.-<small>mm/h</small></div>
+                <div class="wh-bar-track"><div id="wh-bar-rain" class="wh-bar-fill bar-aqua" style="width:0%"></div></div>
+              </div>
+              <div class="wh-metric">
+                <div class="wh-m-label">風速 / 風向</div>
+                <div id="wh-wind" class="wh-m-val">--.-<small>m/s</small></div>
+                <div id="wh-wind-dir" class="wh-m-sub">方位 ---</div>
+              </div>
+              <div class="wh-metric">
+                <div class="wh-m-label">気圧 BARO</div>
+                <div id="wh-pressure" class="wh-m-val">----<small>hPa</small></div>
+                <div id="wh-apparent" class="wh-m-sub">体感 --.-℃</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Top, Left, Right, Bottom Edge Resize Handles -->
+          <div class="wh-edge wh-edge-top" data-edge="top" title="上辺をドラッグして高さ調整"></div>
+          <div class="wh-edge wh-edge-left" data-edge="left" title="左辺をドラッグして幅調整"></div>
+          <div class="wh-edge wh-edge-right" data-edge="right" title="右辺をドラッグして幅調整"></div>
+          <div class="wh-edge wh-edge-bottom" data-edge="bottom" title="下辺をドラッグして高さ調整"></div>
+        </div>
+
+        <!-- Bottom Coordinate Telemetry Bar -->
+        <div class="map-telemetry">
+          <span id="tele-address">監視対象: 住所入力 または「⌖ 地点解析」で任意の場所をクリック</span>
+          <span id="tele-coords">緯度 --.---- / 経度 ---.----</span>
+          <span id="tele-elev">標高: --.-m</span>
+        </div>
+      </section>
+
+      <!-- RIGHT DOCK -->
+      <aside class="panel panel-right">
+        <section class="summary-strip">
+          <div class="summary-top">
+            <h2 class="section-heading eva-condense"><span class="eva-lead">総</span>合危険度解析</h2>
+            <span class="score-scale-tag">安全度 100点満点</span>
+          </div>
+
+          <div id="hero-verdict-box" class="hero-verdict-box rank-idle">
+            <div class="hero-rank-col">
+              <span class="hero-rank-label">総合判定</span>
+              <span id="hero-rank-letter" class="hero-rank-letter eva-condense">-</span>
+            </div>
+            <div class="hero-detail-col">
+              <div id="overall-grade-badge" class="hero-grade-text eva-condense">解析待機中</div>
+              <div id="hero-total-score" class="hero-total-score">総合安全スコア: -- / 100点（高いほど安全）</div>
+            </div>
+          </div>
+
+          <div class="axis-bars">
+            <div class="axis-bar-row">
+              <div class="ab-head">
+                <span class="ab-name">地盤・自然災害の安全性</span>
+                <span class="ab-val"><b id="score-ground">--</b><small>/100</small></span>
+              </div>
+              <div class="ab-track"><div id="bar-ground" class="ab-fill" style="width:0%"></div></div>
+              <div id="note-ground" class="ab-reason">標高・表層地盤増幅率から算出</div>
+            </div>
+
+            <div class="axis-bar-row">
+              <div class="ab-head">
+                <span class="ab-name">周辺環境・静穏性</span>
+                <span class="ab-val"><b id="score-env">--</b><small>/100</small></span>
+              </div>
+              <div class="ab-track"><div id="bar-env" class="ab-fill" style="width:0%"></div></div>
+              <div id="note-env" class="ab-reason">幹線道路・線路・工場等の距離から算出</div>
+            </div>
+
+            <div class="axis-bar-row">
+              <div class="ab-head">
+                <span class="ab-name">避難・生存インフラ</span>
+                <span class="ab-val"><b id="score-evac">--</b><small>/100</small></span>
+              </div>
+              <div class="ab-track"><div id="bar-evac" class="ab-fill" style="width:0%"></div></div>
+              <div id="note-evac" class="ab-reason">指定避難所・医療・買物拠点への距離</div>
+            </div>
+          </div>
+        </section>
+
+        <nav class="tab-bar">
+          <button class="tab-btn active" data-panel="right" data-tab="right-evac">退避ポイント</button>
+          <button class="tab-btn" data-panel="right" data-tab="right-ground">地盤・騒音</button>
+          <button class="tab-btn" data-panel="right" data-tab="right-incident">事件・事故 <span id="incident-tab-count">0</span></button>
+        </nav>
+
+        <div id="right-evac" class="tab-pane active">
+          <section class="block">
+            <div class="block-head">
+              <h2 class="section-heading eva-condense"><span class="eva-lead">退</span>避ポイント</h2>
+              <span class="badge">国土地理院</span>
+            </div>
+            <div id="evac-list" class="evac-list">
+              <div class="empty-msg">地点を解析すると、国土地理院公式の指定緊急避難場所トップ3（方位・距離・標高差ΔALT・対応災害）を表示します。</div>
+            </div>
+          </section>
+        </div>
+
+        <div id="right-ground" class="tab-pane">
+          <section class="block">
+            <div class="block-head">
+              <h2 class="section-heading eva-condense"><span class="eva-lead">地</span>盤・標高データ</h2>
+              <span class="badge">J-SHIS</span>
+            </div>
+            <div id="ground-detail" class="detail-box">
+              地点を解析すると、標高・表層地盤増幅率（J-SHIS）・地形区分・液状化傾向を表示します。
+            </div>
+          </section>
+
+          <section class="block">
+            <div class="block-head">
+              <h2 class="section-heading eva-condense"><span class="eva-lead">騒</span>音・周辺施設</h2>
+              <span class="badge">OSM</span>
+            </div>
+            <div id="noise-summary" class="detail-box">騒音懸念（幹線道路・線路・緊急施設・工場）: 未解析</div>
+            <div id="facility-summary" class="facility-grid"></div>
+          </section>
+        </div>
+
+        <div id="right-incident" class="tab-pane">
+          <section class="block block-alert">
+            <div class="block-head">
+              <h2 class="section-heading eva-condense"><span class="eva-lead">周</span>辺事件・事故</h2>
+              <span id="incident-count-tag" class="badge">0件</span>
+            </div>
+            <div class="btn-grid" style="margin-bottom:10px;">
+              <button id="btn-refresh-incidents" class="btn-outline">再取得</button>
+              <button id="btn-import-csv" class="btn-muted">自治体CSV読込</button>
+            </div>
+            <div id="incident-list" class="incident-list">
+              <div class="empty-msg">地点を解析すると、実座標が特定できた報道・交通危険箇所を赤色パルスでプロットし、地域ニュース一覧を表示します。</div>
+            </div>
+            <div id="csv-status" class="telemetry-mini"></div>
+          </section>
+        </div>
+      </aside>
+    </main>
+
+    <!-- PDF Export Modal -->
+    <div id="pdf-modal" class="modal hidden">
+      <div class="modal-box">
+        <div class="hazard-stripe-bar" style="margin:-20px -20px 16px -20px;"></div>
+        <div class="block-head">
+          <h2 class="section-heading eva-condense"><span class="eva-lead">集</span>約PDF出力</h2>
+          <button id="btn-pdf-close" class="win-btn">✕</button>
+        </div>
+        <p class="modal-desc">
+          現在の解析結果（浸水・土砂・液状化・指定避難場所TOP3・周辺施設・騒音懸念・周辺インシデント）をA4サイズ1枚のチェックシートPDFに集約して書き出します。
+        </p>
+        <div class="btn-grid">
+          <button id="btn-export-pdf-dark" class="btn-accent eva-condense">DARK版で出力</button>
+          <button id="btn-export-pdf-light" class="btn-outline eva-condense">印刷用 LIGHT版で出力</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Offline Emergency Action & Stockpile Checklist Modal -->
+    <div id="kit-modal" class="modal hidden">
+      <div class="modal-box modal-box-wide">
+        <div class="hazard-stripe-bar" style="margin:-20px -20px 16px -20px;"></div>
+        <div class="block-head">
+          <h2 class="section-heading eva-condense"><span class="eva-lead">非</span>常時行動・備蓄チェック</h2>
+          <button id="btn-kit-close" class="win-btn">✕</button>
+        </div>
+        <div class="kit-grid">
+          <div>
+            <div class="sub-label" style="margin-top:0;">非常持ち出し・備蓄 (ローカル自動保存)</div>
+            <div id="kit-checklist" class="layer-list"></div>
+          </div>
+          <div>
+            <div class="sub-label" style="margin-top:0;">災害発生直後の行動プロトコル</div>
+            <div class="detail-box" style="margin-bottom:10px;">
+              1. <b>最初の60秒</b>: 頭部を保護し、ガラス・家具から離れる。揺れが収まるまで外へ飛び出さない。<br>
+              2. <b>火元・ブレーカー</b>: 揺れが収まったらガスの元栓を閉じ、避難時は通電火災防止のためブレーカーを落とす。<br>
+              3. <b>津波・浸水時</b>: 沿岸・低地は直ちに「津波最高地点ルート」方向の高台または3階以上へ垂直避難。<br>
+              4. <b>連絡手段</b>: 災害用伝言ダイヤル <b>「171」</b> ／ 災害用伝言板 <b>web171</b> を活用。
+            </div>
+            <div class="sub-label">家族・緊急メモ (オフライン自動保存)</div>
+            <textarea id="kit-memo" class="kit-memo" rows="4" placeholder="集合場所、緊急連絡先、持病・ペットの備えメモなど..."></textarea>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>

@@ -1,0 +1,69 @@
+{
+  "name": "geo-sentinel",
+  "version": "2.6.0",
+  "description": "GEO-SENTINEL v2.6: Hybrid OS Native + IP Geolocation (Mac/Win), Polished Header/Heading Layout & Tsunami Simulator",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build:mac": "electron-builder --mac",
+    "build:win": "electron-builder --win"
+  },
+  "keywords": [
+    "hazard",
+    "earthquake",
+    "tsunami",
+    "evacuation",
+    "sealevel",
+    "electron",
+    "japan"
+  ],
+  "author": "GEO-SENTINEL Project",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.geosentinel.app",
+    "productName": "GEO-SENTINEL",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "index.html",
+      "styles.css",
+      "renderer.js",
+      "assets/**/*"
+    ],
+    "mac": {
+      "category": "public.app-category.utilities",
+      "icon": "assets/icon.png",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "extendInfo": {
+        "NSLocationUsageDescription": "現在地周辺の災害リスク・避難場所・気象情報を表示するために位置情報を使用します。",
+        "NSLocationWhenInUseUsageDescription": "現在地周辺の災害リスク・避難場所・気象情報を表示するために位置情報を使用します。"
+      }
+    },
+    "win": {
+      "icon": "assets/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    }
+  }
+}
