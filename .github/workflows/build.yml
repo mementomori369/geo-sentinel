@@ -1,4 +1,4 @@
-name: Build GEO-SENTINEL (Mac & Windows)
+name: Build GEO-SENTINEL (Mac All DMGs & Windows)
 
 on:
   push:
@@ -39,7 +39,7 @@ jobs:
         run: npm install
 
       - name: Build Windows Installer (.exe)
-        run: npx electron-builder --win --publish never
+        run: npx electron-builder --win --x64 --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
@@ -55,10 +55,10 @@ jobs:
           if-no-files-found: error
 
   build-mac:
-    name: Build macOS (.dmg)
+    name: Build macOS DMGs (Apple Silicon + Intel + Universal)
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'mac' }}
-    runs-on: macos-14
-    timeout-minutes: 25
+    runs-on: macos-15
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -72,17 +72,17 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Build macOS DMG (.dmg)
-        run: npx electron-builder --mac --publish never
+      - name: Build macOS DMGs (arm64, x64, universal)
+        run: npx electron-builder --mac --arm64 --x64 --universal --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
       - name: List dist files
-        run: ls -la dist
+        run: ls -lh dist/*.dmg
 
-      - name: Upload macOS DMG Artifact
+      - name: Upload macOS DMGs Artifact (All 3 Variants)
         uses: actions/upload-artifact@v4
         with:
-          name: geo-sentinel-mac
+          name: geo-sentinel-mac-all
           path: dist/*.dmg
           if-no-files-found: error

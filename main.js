@@ -276,7 +276,7 @@ async function fetchIpFallbackLocation() {
       const controller = new AbortController();
       const tid = setTimeout(() => controller.abort(), 5500);
       const res = await net.fetch(p.url, {
-        headers: { 'User-Agent': 'GEO-SENTINEL/2.6.1 (Desktop Disaster Monitor)' },
+        headers: { 'User-Agent': 'GEO-SENTINEL/2.6.2 (Desktop Disaster Monitor)' },
         signal: controller.signal
       });
       clearTimeout(tid);
@@ -327,7 +327,7 @@ ipcMain.handle('api:fetch-json', async (_e, { url, method = 'GET', body = null, 
     const res = await net.fetch(url, {
       method,
       headers: {
-        'User-Agent': 'GEO-SENTINEL/2.6.1 (Desktop Disaster Monitor)',
+        'User-Agent': 'GEO-SENTINEL/2.6.2 (Desktop Disaster Monitor)',
         ...headers
       },
       body: body || undefined,
