@@ -65,6 +65,6 @@
         }
       ]
     },
-    "publish": "never"
+    "publish": null
   }
 }

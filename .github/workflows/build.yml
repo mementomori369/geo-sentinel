@@ -32,7 +32,7 @@ jobs:
 
       - name: Build macOS (.dmg)
         if: matrix.os == 'macos-latest'
-        run: npx electron-builder --mac --publish never
+        run: npx electron-builder --mac -c.publish=never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
           EP_PREFER_OFFLINE: "true"
@@ -42,9 +42,10 @@ jobs:
         shell: pwsh
         run: |
           $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
-          npx electron-builder --win --publish never
-          $exeFiles = Get-ChildItem -Path "dist" -Filter "*.exe"
+          npx electron-builder --win -c.publish=never
+          $exeFiles = Get-ChildItem -Path "dist" -Filter "*.exe" -Recurse | Where-Object { $_.Name -notlike "*Uninstall*" }
           if (-not $exeFiles) {
+            Get-ChildItem -Path "dist" -Recurse | ForEach-Object { Write-Output $_.FullName }
             Write-Error "Windows .exe installer was not generated in dist/"
             exit 1
           }
@@ -62,6 +63,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: geo-sentinel-win-zip
-          path: |
-            dist/GEO-SENTINEL-win-installer.zip
-            dist/*.exe
+          path: dist/GEO-SENTINEL-win-installer.zip
