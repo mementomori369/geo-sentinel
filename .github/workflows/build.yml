@@ -32,15 +32,23 @@ jobs:
 
       - name: Build macOS (.dmg)
         if: matrix.os == 'macos-latest'
-        run: npm run build:mac -- --publish never
+        run: npx electron-builder --mac --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
+          EP_PREFER_OFFLINE: "true"
 
-      - name: Build Windows (.exe)
+      - name: Build Windows (.exe) & Zip Installer
         if: matrix.os == 'windows-latest'
-        run: npm run build:win -- --publish never
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
+        shell: pwsh
+        run: |
+          $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
+          npx electron-builder --win --publish never
+          $exeFiles = Get-ChildItem -Path "dist" -Filter "*.exe"
+          if (-not $exeFiles) {
+            Write-Error "Windows .exe installer was not generated in dist/"
+            exit 1
+          }
+          Compress-Archive -Path $exeFiles.FullName -DestinationPath "dist/GEO-SENTINEL-win-installer.zip" -Force
 
       - name: Upload macOS Artifacts
         if: matrix.os == 'macos-latest'
@@ -49,9 +57,11 @@ jobs:
           name: geo-sentinel-mac
           path: dist/*.dmg
 
-      - name: Upload Windows Artifacts
+      - name: Upload Windows Artifacts (.zip)
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v4
         with:
-          name: geo-sentinel-win
-          path: dist/*.exe
+          name: geo-sentinel-win-zip
+          path: |
+            dist/GEO-SENTINEL-win-installer.zip
+            dist/*.exe
