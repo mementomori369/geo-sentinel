@@ -1,12 +1,12 @@
 {
   "name": "geo-sentinel",
-  "version": "2.6.0",
+  "version": "2.6.1",
   "description": "GEO-SENTINEL v2.6: Hybrid OS Native + IP Geolocation (Mac/Win), Polished Header/Heading Layout & Tsunami Simulator",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build:mac": "electron-builder --mac",
-    "build:win": "electron-builder --win"
+    "build:mac": "electron-builder --mac --publish never",
+    "build:win": "electron-builder --win --publish never"
   },
   "keywords": [
     "hazard",
@@ -65,6 +65,8 @@
         }
       ]
     },
-    "publish": null
+    "dmg": {
+      "sign": false
+    }
   }
 }

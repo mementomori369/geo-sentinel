@@ -1,4 +1,4 @@
-// GEO-SENTINEL v2.6 Renderer
+// GEO-SENTINEL v2.6.1 Renderer
 (() => {
   const api = window.sentinelAPI;
 
@@ -2600,7 +2600,7 @@
 
   <div class="footer">
     <span>出典: 国土地理院 / 国土交通省重ねるハザードマップ / 防災科研 J-SHIS / 気象庁 / OpenStreetMap</span>
-    <span>GEO-SENTINEL v2.6</span>
+    <span>GEO-SENTINEL v2.6.1</span>
   </div>
 </body>
 </html>`;

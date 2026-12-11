@@ -5,18 +5,26 @@ on:
     branches: [ main ]
     tags: [ 'v*' ]
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'Build target (all / win / mac)'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - win
+          - mac
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-
-    runs-on: ${{ matrix.os }}
+  build-win:
+    name: Build Windows (.exe)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'win' }}
+    runs-on: windows-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -30,37 +38,51 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Build macOS (.dmg)
-        if: matrix.os == 'macos-latest'
-        run: npx electron-builder --mac -c.publish=never
+      - name: Build Windows Installer (.exe)
+        run: npx electron-builder --win --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
-          EP_PREFER_OFFLINE: "true"
 
-      - name: Build Windows (.exe) & Zip Installer
-        if: matrix.os == 'windows-latest'
+      - name: List dist files
         shell: pwsh
-        run: |
-          $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
-          npx electron-builder --win -c.publish=never
-          $exeFiles = Get-ChildItem -Path "dist" -Filter "*.exe" -Recurse | Where-Object { $_.Name -notlike "*Uninstall*" }
-          if (-not $exeFiles) {
-            Get-ChildItem -Path "dist" -Recurse | ForEach-Object { Write-Output $_.FullName }
-            Write-Error "Windows .exe installer was not generated in dist/"
-            exit 1
-          }
-          Compress-Archive -Path $exeFiles.FullName -DestinationPath "dist/GEO-SENTINEL-win-installer.zip" -Force
+        run: Get-ChildItem -Path dist
 
-      - name: Upload macOS Artifacts
-        if: matrix.os == 'macos-latest'
+      - name: Upload Windows Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: geo-sentinel-win
+          path: dist/*.exe
+          if-no-files-found: error
+
+  build-mac:
+    name: Build macOS (.dmg)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'mac' }}
+    runs-on: macos-14
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build macOS DMG (.dmg)
+        run: npx electron-builder --mac --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - name: List dist files
+        run: ls -la dist
+
+      - name: Upload macOS DMG Artifact
         uses: actions/upload-artifact@v4
         with:
           name: geo-sentinel-mac
           path: dist/*.dmg
-
-      - name: Upload Windows Artifacts (.zip)
-        if: matrix.os == 'windows-latest'
-        uses: actions/upload-artifact@v4
-        with:
-          name: geo-sentinel-win-zip
-          path: dist/GEO-SENTINEL-win-installer.zip
+          if-no-files-found: error
