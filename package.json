@@ -61,7 +61,8 @@
           "from": "resources/GeoLocator.app",
           "to": "GeoLocator.app"
         }
-      ]
+      ],
+      "x64ArchFiles": "Contents/Resources/GeoLocator.app/Contents/MacOS/GeoLocator"
     },
     "win": {
       "icon": "assets/icon.png",
