@@ -57,9 +57,7 @@ jobs:
       - name: Build macOS DMGs (arm64 + x64)
         run: npx electron-builder --mac --arm64 --x64 --publish never
         env:
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.CSC_LINK != '' }}
+          CSC_IDENTITY_AUTO_DISCOVERY: false
 
       - name: Prepare Versioned Apple Silicon & Intel Packages
         env:
@@ -125,9 +123,7 @@ jobs:
       - name: Build Windows Installer (.exe)
         run: npx electron-builder --win --x64 --publish never
         env:
-          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.WIN_CSC_LINK != '' }}
+          CSC_IDENTITY_AUTO_DISCOVERY: false
 
       - name: Prepare Versioned Windows Installer Package
         shell: pwsh
