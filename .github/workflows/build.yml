@@ -1,4 +1,4 @@
-name: Build GEO-SENTINEL (Mac All DMGs & Windows)
+name: Build GEO-SENTINEL (Mac Silicon & Intel + Windows ZIP)
 
 on:
   push:
@@ -17,55 +17,34 @@ on:
           - mac
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  build-win:
-    name: Build Windows (.exe)
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'win' }}
-    runs-on: windows-latest
-    timeout-minutes: 20
-
+  meta:
+    name: Read App Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install dependencies
-        run: npm install
-
-      - name: Build Windows Installer (.exe)
-        run: npx electron-builder --win --x64 --publish never
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-
-      - name: List dist files
-        shell: pwsh
-        run: Get-ChildItem -Path dist
-
-      - name: Upload Windows Installer Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: geo-sentinel-win
-          path: dist/*.exe
-          if-no-files-found: error
+        uses: actions/checkout@v5
+      - name: Extract version from package.json
+        id: ver
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
   build-mac:
-    name: Build macOS DMGs (Apple Silicon + Intel + Universal)
+    name: Build macOS (Apple Silicon & Intel DMGs)
+    needs: meta
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'mac' }}
     runs-on: macos-15
     timeout-minutes: 30
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
 
@@ -75,17 +54,135 @@ jobs:
       - name: Build Universal macOS CoreLocation Helper (GeoLocator.app)
         run: bash scripts/build-mac-locator.sh
 
-      - name: Build macOS DMGs (arm64, x64, universal)
-        run: npx electron-builder --mac --arm64 --x64 --universal --publish never
+      - name: Build macOS DMGs (arm64 + x64)
+        run: npx electron-builder --mac --arm64 --x64 --publish never
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.CSC_LINK != '' }}
 
-      - name: List dist files
-        run: ls -lh dist/*.dmg
+      - name: Prepare Versioned Apple Silicon & Intel Packages
+        env:
+          APP_VER: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-mac-arm64 release-mac-x64
 
-      - name: Upload macOS DMGs Artifact (All 3 Variants)
-        uses: actions/upload-artifact@v4
+          cp "dist/GEO-SENTINEL-v${APP_VER}-mac-arm64.dmg" "release-mac-arm64/GEO-SENTINEL-v${APP_VER}-mac-AppleSilicon-arm64.dmg"
+          cp "dist/GEO-SENTINEL-v${APP_VER}-mac-x64.dmg"   "release-mac-x64/GEO-SENTINEL-v${APP_VER}-mac-Intel-x64.dmg"
+
+          (cd release-mac-arm64 && shasum -a 256 *.dmg > SHA256.txt)
+          (cd release-mac-x64   && shasum -a 256 *.dmg > SHA256.txt)
+
+          cat <<'EOF' > release-mac-arm64/Mac初回起動ガイド.txt
+          GEO-SENTINEL (Apple Silicon / M1〜M4 Mac 版) 初回起動ガイド
+          ============================================================
+          1. DMG を開き、GEO-SENTINEL.app を「アプリケーション」フォルダへコピーしてください。
+          2. 未公証（無料アドホック署名）ビルドの場合、ブラウザ経由のダウンロード直後は
+             macOS の Gatekeeper によりブロックされることがあります。
+          3. 警告が出た場合は、ターミナルで以下のコマンドを1回実行してから起動してください：
+
+             xattr -cr /Applications/GEO-SENTINEL.app && open /Applications/GEO-SENTINEL.app
+          EOF
+          cp release-mac-arm64/Mac初回起動ガイド.txt release-mac-x64/Mac初回起動ガイド.txt
+          sed -i '' 's/Apple Silicon \/ M1〜M4 Mac 版/Intel Mac 版/' release-mac-x64/Mac初回起動ガイド.txt
+
+          ls -lh release-mac-arm64 release-mac-x64
+
+      - name: Upload macOS Apple Silicon Artifact (v${{ needs.meta.outputs.version }})
+        uses: actions/upload-artifact@v6
         with:
-          name: geo-sentinel-mac-all
-          path: dist/*.dmg
+          name: GEO-SENTINEL-v${{ needs.meta.outputs.version }}-mac-AppleSilicon-arm64
+          path: release-mac-arm64/*
           if-no-files-found: error
+
+      - name: Upload macOS Intel Artifact (v${{ needs.meta.outputs.version }})
+        uses: actions/upload-artifact@v6
+        with:
+          name: GEO-SENTINEL-v${{ needs.meta.outputs.version }}-mac-Intel-x64
+          path: release-mac-x64/*
+          if-no-files-found: error
+
+  build-win:
+    name: Build Windows Installer ZIP (x64)
+    needs: meta
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'win' }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build Windows Installer (.exe)
+        run: npx electron-builder --win --x64 --publish never
+        env:
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.WIN_CSC_LINK != '' }}
+
+      - name: Prepare Versioned Windows Installer Package
+        shell: pwsh
+        env:
+          APP_VER: ${{ needs.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path release-win-x64 | Out-Null
+          $exe = "dist\GEO-SENTINEL-v$($env:APP_VER)-win-x64-setup.exe"
+          Copy-Item $exe "release-win-x64\"
+
+          $hash = (Get-FileHash "release-win-x64\GEO-SENTINEL-v$($env:APP_VER)-win-x64-setup.exe" -Algorithm SHA256).Hash
+          "$hash  GEO-SENTINEL-v$($env:APP_VER)-win-x64-setup.exe" | Set-Content -Encoding UTF8 "release-win-x64\SHA256.txt"
+
+          @"
+          GEO-SENTINEL v$($env:APP_VER) (Windows 64bit インストーラー) 初回起動ガイド
+          ======================================================================
+          1. ZIP をすべて展開してから「GEO-SENTINEL-v$($env:APP_VER)-win-x64-setup.exe」を実行してください。
+          2. 未署名（無料ビルド）のため、初回実行時に「Windows によって PC が保護されました」
+             （SmartScreen）が表示される場合があります。
+          3. その場合は画面左の「詳細情報」をクリックし、「実行」を押してインストールを進めてください。
+          "@ | Set-Content -Encoding UTF8 "release-win-x64\Win初回起動ガイド.txt"
+
+          Get-ChildItem -Path release-win-x64
+
+      - name: Upload Windows Installer Artifact ZIP (v${{ needs.meta.outputs.version }})
+        uses: actions/upload-artifact@v6
+        with:
+          name: GEO-SENTINEL-v${{ needs.meta.outputs.version }}-win-x64-installer
+          path: release-win-x64/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Create GitHub Release (on tag v*)
+    needs: [ meta, build-mac, build-win ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v5
+        with:
+          path: artifacts
+
+      - name: Package Windows Installer ZIP & Publish Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_VER: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp "artifacts/GEO-SENTINEL-v${APP_VER}-mac-AppleSilicon-arm64/GEO-SENTINEL-v${APP_VER}-mac-AppleSilicon-arm64.dmg" release-assets/
+          cp "artifacts/GEO-SENTINEL-v${APP_VER}-mac-Intel-x64/GEO-SENTINEL-v${APP_VER}-mac-Intel-x64.dmg" release-assets/
+          (cd "artifacts/GEO-SENTINEL-v${APP_VER}-win-x64-installer" && zip -r "../../release-assets/GEO-SENTINEL-v${APP_VER}-win-x64-installer.zip" .)
+
+          gh release create "v${APP_VER}" release-assets/* \
+            --title "GEO-SENTINEL v${APP_VER}" \
+            --notes "macOS Apple Silicon (arm64) / macOS Intel (x64) / Windows 64bit Installer ZIP" \
+            --latest || gh release upload "v${APP_VER}" release-assets/* --clobber

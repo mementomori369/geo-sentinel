@@ -1,11 +1,11 @@
 {
   "name": "geo-sentinel",
-  "version": "3.3.1",
-  "description": "GEO-SENTINEL v3.3.1: Pin-Anchored Earthquake/Tsunami Damage Forecast HUD, Crisp Viewport-HD Tsunami Engine & Native CoreLocation",
+  "version": "3.3.2",
+  "description": "GEO-SENTINEL v3.3.2: Versioned Mac (Apple Silicon / Intel) & Windows Installer ZIP CI, Ad-Hoc Signed macOS Builds & Pin Damage Forecast",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build:mac": "electron-builder --mac --arm64 --x64 --universal --publish never",
+    "build:mac": "electron-builder --mac --arm64 --x64 --publish never",
     "build:win": "electron-builder --win --x64 --publish never"
   },
   "keywords": [
@@ -46,8 +46,7 @@
           "target": "dmg",
           "arch": [
             "arm64",
-            "x64",
-            "universal"
+            "x64"
           ]
         }
       ],
@@ -55,13 +54,15 @@
         "NSLocationUsageDescription": "現在地周辺の災害リスク・避難場所・気象情報を表示するために位置情報を使用します。",
         "NSLocationWhenInUseUsageDescription": "現在地周辺の災害リスク・避難場所・気象情報を表示するために位置情報を使用します。"
       },
-      "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
+      "artifactName": "${productName}-v${version}-mac-${arch}.${ext}",
       "extraResources": [
         {
           "from": "resources/GeoLocator.app",
           "to": "GeoLocator.app"
         }
       ],
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
       "x64ArchFiles": "Contents/Resources/GeoLocator.app/Contents/MacOS/GeoLocator"
     },
     "win": {
@@ -74,10 +75,18 @@
           ]
         }
       ],
-      "artifactName": "${productName}-${version}-win-${arch}-setup.${ext}"
+      "artifactName": "${productName}-v${version}-win-${arch}-setup.${ext}",
+      "verifyUpdateCodeSignature": false
     },
     "dmg": {
       "sign": false
+    },
+    "afterPack": "scripts/adhoc-sign-mac.js",
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
     }
   }
 }
