@@ -1,7 +1,7 @@
 {
   "name": "geo-sentinel",
-  "version": "2.6.2",
-  "description": "GEO-SENTINEL v2.6: Hybrid OS Native + IP Geolocation (Mac/Win), Polished Header/Heading Layout & Tsunami Simulator",
+  "version": "3.3.1",
+  "description": "GEO-SENTINEL v3.3.1: Pin-Anchored Earthquake/Tsunami Damage Forecast HUD, Crisp Viewport-HD Tsunami Engine & Native CoreLocation",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -35,7 +35,8 @@
       "index.html",
       "styles.css",
       "renderer.js",
-      "assets/**/*"
+      "assets/**/*",
+      "native/**/*"
     ],
     "mac": {
       "category": "public.app-category.utilities",
@@ -54,7 +55,13 @@
         "NSLocationUsageDescription": "現在地周辺の災害リスク・避難場所・気象情報を表示するために位置情報を使用します。",
         "NSLocationWhenInUseUsageDescription": "現在地周辺の災害リスク・避難場所・気象情報を表示するために位置情報を使用します。"
       },
-      "artifactName": "${productName}-${version}-mac-${arch}.${ext}"
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
+      "extraResources": [
+        {
+          "from": "resources/GeoLocator.app",
+          "to": "GeoLocator.app"
+        }
+      ]
     },
     "win": {
       "icon": "assets/icon.png",

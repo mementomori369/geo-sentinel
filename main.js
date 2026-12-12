@@ -1,6 +1,7 @@
 const { app, BrowserWindow, Tray, Menu, ipcMain, Notification, dialog, shell, nativeImage, net, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const { execFile } = require('child_process');
 
 let mainWindow = null;
@@ -201,38 +202,314 @@ function getBasesFilePath() {
 }
 
 
-// Hybrid Geolocation: Windows OS Location API (PowerShell) -> Multi-provider HTTPS IP Fallback (Mac/Win)
+// =========================================================
+// Hybrid High-Precision Geolocation v3.1
+// macOS Native CoreLocation (GeoLocator.app) / Windows WinRT Geolocator -> Transparent IP Fallback
+// =========================================================
+function execFilePromise(cmd, args, opts = {}) {
+  return new Promise((resolve) => {
+    execFile(cmd, args, opts, (err, stdout, stderr) => {
+      resolve({ err, stdout: String(stdout || ''), stderr: String(stderr || '') });
+    });
+  });
+}
+
+function writeMacLocatorPlist(plistPath) {
+  const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key>
+  <string>GeoLocator</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.geosentinel.locator</string>
+  <key>CFBundleName</key>
+  <string>GEO-SENTINEL Locator</string>
+  <key>CFBundleDisplayName</key>
+  <string>GEO-SENTINEL 現在地測位</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>3.3.1</string>
+  <key>CFBundleVersion</key>
+  <string>331</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>12.0</string>
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSLocationUsageDescription</key>
+  <string>GEO-SENTINELが現在地周辺の災害リスク・避難場所・気象情報を高精度に取得するために位置情報を使用します。</string>
+  <key>NSLocationWhenInUseUsageDescription</key>
+  <string>GEO-SENTINELが現在地周辺の災害リスク・避難場所・気象情報を高精度に取得するために位置情報を使用します。</string>
+</dict>
+</plist>
+`;
+  fs.writeFileSync(plistPath, plist, 'utf-8');
+}
+
+function formatExecError(res) {
+  const parts = [];
+  if (res.stderr && res.stderr.trim()) parts.push(res.stderr.trim());
+  if (res.stdout && res.stdout.trim()) parts.push(res.stdout.trim());
+  if (res.err) {
+    if (res.err.killed && res.err.signal) parts.push(`timeout(${res.err.signal})`);
+    else if (res.err.code) parts.push(String(res.err.code));
+    else if (res.err.message) parts.push(res.err.message);
+  }
+  return parts.join(' / ').replace(/\s+/g, ' ').slice(0, 180) || 'unknown error';
+}
+
+async function ensureMacGeoLocatorApp() {
+  // 1. Packaged DMG resource (Universal arm64 + x86_64 prebuilt in GitHub Actions)
+  const candidates = [
+    path.join(process.resourcesPath || '', 'GeoLocator.app'),
+    path.join(__dirname, 'resources', 'GeoLocator.app')
+  ];
+  for (const appDir of candidates) {
+    const bin = path.join(appDir, 'Contents', 'MacOS', 'GeoLocator');
+    if (appDir && fs.existsSync(bin)) {
+      return { ok: true, appDir, bin };
+    }
+  }
+
+  // 2. Local npm start dev mode -> auto-compile once into userData/GeoLocator-v311.app
+  const userAppDir = path.join(app.getPath('userData'), 'GeoLocator-v311.app');
+  const userMacosDir = path.join(userAppDir, 'Contents', 'MacOS');
+  const userBin = path.join(userMacosDir, 'GeoLocator');
+  const userPlist = path.join(userAppDir, 'Contents', 'Info.plist');
+  const objcSrc = path.join(__dirname, 'native', 'GeoLocator.m');
+  const swiftSrc = path.join(__dirname, 'native', 'GeoLocator.swift');
+
+  if (fs.existsSync(userBin) && fs.existsSync(userPlist)) {
+    return { ok: true, appDir: userAppDir, bin: userBin };
+  }
+
+  // Safely check Xcode / Command Line Tools presence (never pop up OS CLT installer)
+  const cltCheck = await execFilePromise('/usr/bin/xcode-select', ['-p'], { timeout: 3500 });
+  if (cltCheck.err || !cltCheck.stdout.trim()) {
+    return {
+      ok: false,
+      code: 'no_clt',
+      error: '開発実行(npm start)用のCommand Line Tools未検出（配布版DMGでは不要）'
+    };
+  }
+
+  try {
+    fs.mkdirSync(userMacosDir, { recursive: true });
+    let lastErr = '';
+
+    // 2A. Primary: Ultra-fast Objective-C clang compile (~0.2s, zero module cache overhead)
+    if (fs.existsSync(objcSrc)) {
+      const clangBin = fs.existsSync('/usr/bin/clang') ? '/usr/bin/clang' : 'clang';
+      const compC = await execFilePromise(
+        clangBin,
+        [
+          '-O2', '-fobjc-arc', '-Wno-deprecated-declarations',
+          '-framework', 'CoreLocation', '-framework', 'AppKit', '-framework', 'Foundation',
+          objcSrc, '-o', userBin
+        ],
+        { timeout: 25000 }
+      );
+      if (!compC.err && fs.existsSync(userBin)) {
+        fs.chmodSync(userBin, 0o755);
+        writeMacLocatorPlist(userPlist);
+        await execFilePromise('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', userAppDir], { timeout: 10000 });
+        await execFilePromise('/usr/bin/xattr', ['-cr', userAppDir], { timeout: 5000 });
+        return { ok: true, appDir: userAppDir, bin: userBin };
+      }
+      lastErr = `clang: ${formatExecError(compC)}`;
+    }
+
+    // 2B. Secondary fallback: Swift compile without -O (faster cold build, 60s timeout)
+    if (fs.existsSync(swiftSrc)) {
+      const swiftBin = fs.existsSync('/usr/bin/swiftc') ? '/usr/bin/swiftc' : 'swiftc';
+      const compS = await execFilePromise(
+        swiftBin,
+        ['-framework', 'CoreLocation', '-framework', 'AppKit', '-framework', 'Foundation', swiftSrc, '-o', userBin],
+        { timeout: 60000 }
+      );
+      if (!compS.err && fs.existsSync(userBin)) {
+        fs.chmodSync(userBin, 0o755);
+        writeMacLocatorPlist(userPlist);
+        await execFilePromise('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', userAppDir], { timeout: 10000 });
+        await execFilePromise('/usr/bin/xattr', ['-cr', userAppDir], { timeout: 5000 });
+        return { ok: true, appDir: userAppDir, bin: userBin };
+      }
+      lastErr = `${lastErr ? lastErr + ' | ' : ''}swiftc: ${formatExecError(compS)}`;
+    }
+
+    return { ok: false, code: 'compile_failed', error: `測位ヘルパー生成失敗 (${lastErr || 'ソース不明'})` };
+  } catch (e) {
+    return { ok: false, code: 'compile_exception', error: `測位ヘルパー例外: ${e.message || 'unknown'}` };
+  }
+}
+
+// Zero-compiler macOS CoreLocation fallback using built-in JXA (osascript)
+async function fetchMacJxaLocationFallback() {
+  const jxa = `
+ObjC.import('CoreLocation');
+ObjC.import('Foundation');
+var mgr = $.CLLocationManager.alloc.init;
+mgr.desiredAccuracy = $.kCLLocationAccuracyBest;
+if (mgr.respondsToSelector('requestWhenInUseAuthorization')) { mgr.requestWhenInUseAuthorization; }
+mgr.startUpdatingLocation;
+var out = { ok: false, code: 'jxa_no_fix', error: 'JXA CoreLocation未取得' };
+for (var i = 0; i < 40; i++) {
+  $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.25));
+  var loc = mgr.location;
+  if (loc && !loc.isNil()) {
+    var acc = loc.horizontalAccuracy;
+    if (acc >= 0) {
+      var coord = loc.coordinate;
+      out = { ok: true, lat: coord.latitude, lng: coord.longitude, accuracy: Math.round(acc * 10) / 10, source: 'macos-corelocation' };
+      break;
+    }
+  }
+}
+mgr.stopUpdatingLocation;
+JSON.stringify(out);
+`;
+  const res = await execFilePromise('/usr/bin/osascript', ['-l', 'JavaScript', '-e', jxa], { timeout: 14000 });
+  const text = (res.stdout || '').trim();
+  if (text) {
+    try {
+      const parsed = JSON.parse(text.split(/\r?\n/).pop());
+      if (parsed && parsed.ok && typeof parsed.lat === 'number' && typeof parsed.lng === 'number') {
+        return parsed;
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
+async function fetchMacNativeLocation() {
+  if (process.platform !== 'darwin') return null;
+
+  const helper = await ensureMacGeoLocatorApp();
+  if (!helper.ok) {
+    const jxaLoc = await fetchMacJxaLocationFallback();
+    if (jxaLoc && jxaLoc.ok) return jxaLoc;
+    return { ok: false, code: helper.code, error: helper.error };
+  }
+
+  const outFile = path.join(os.tmpdir(), `geo-sentinel-loc-${process.pid}-${Date.now()}.json`);
+  const readResultFile = () => {
+    try {
+      if (!fs.existsSync(outFile)) return null;
+      const raw = fs.readFileSync(outFile, 'utf-8').trim();
+      fs.unlinkSync(outFile);
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch (_) {
+      try { if (fs.existsSync(outFile)) fs.unlinkSync(outFile); } catch (__) {}
+      return null;
+    }
+  };
+
+  // Launch via LaunchServices (`open -W -n`) so macOS TCC location permission dialog displays reliably
+  await execFilePromise('/usr/bin/open', ['-W', '-n', helper.appDir, '--args', outFile], { timeout: 36000 });
+  let parsed = readResultFile();
+
+  // Fallback: direct binary invocation if LaunchServices didn't write output
+  if (!parsed) {
+    const direct = await execFilePromise(helper.bin, [outFile], { timeout: 32000 });
+    parsed = readResultFile();
+    if (!parsed && direct.stdout) {
+      try {
+        const lastLine = direct.stdout.trim().split(/\r?\n/).pop() || '';
+        parsed = JSON.parse(lastLine);
+      } catch (_) {}
+    }
+  }
+
+  if (parsed && parsed.ok && typeof parsed.lat === 'number' && typeof parsed.lng === 'number') {
+    return {
+      ok: true,
+      lat: parsed.lat,
+      lng: parsed.lng,
+      accuracy: typeof parsed.accuracy === 'number' ? parsed.accuracy : null,
+      altitude: typeof parsed.altitude === 'number' ? parsed.altitude : null,
+      source: 'macos-corelocation'
+    };
+  }
+
+  // Last resort before IP: try built-in JXA CoreLocation (uses Terminal's own TCC permission if granted)
+  if (!parsed || (parsed.code !== 'denied' && parsed.code !== 'services_disabled')) {
+    const jxaLoc = await fetchMacJxaLocationFallback();
+    if (jxaLoc && jxaLoc.ok) return jxaLoc;
+  }
+
+  return {
+    ok: false,
+    code: (parsed && parsed.code) || 'corelocation_failed',
+    error: (parsed && parsed.error) || 'macOS CoreLocationから位置情報を取得できませんでした（Wi-Fiと位置情報サービス許可を確認してください）'
+  };
+}
+
 function fetchWindowsNativeLocation() {
   return new Promise((resolve) => {
     if (process.platform !== 'win32') return resolve(null);
+
+    // Try modern WinRT Windows.Devices.Geolocation.Geolocator first, then fallback to System.Device.Location
     const psScript = [
-      'Add-Type -AssemblyName System.Device;',
-      '$w = New-Object System.Device.Location.GeoCoordinateWatcher([System.Device.Location.GeoPositionAccuracy]::High);',
-      '$w.Start();',
-      '$limit = (Get-Date).AddSeconds(6);',
-      'while (($w.Status -ne "Ready" -or $w.Position.Location.IsUnknown) -and (Get-Date) -lt $limit) { Start-Sleep -Milliseconds 200 }',
-      '$loc = $w.Position.Location;',
-      '$w.Stop();',
-      'if (-not $loc.IsUnknown) { Write-Output ("{0},{1},{2}" -f $loc.Latitude, $loc.Longitude, $loc.HorizontalAccuracy) }'
+      '$ErrorActionPreference = "SilentlyContinue";',
+      'try {',
+      '  Add-Type -AssemblyName System.Runtime.WindowsRuntime;',
+      '  $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq "AsTask" -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq "IAsyncOperation`1" })[0];',
+      '  function Await-WinRT($WinRtTask, $ResultType) {',
+      '    $asTask = $asTaskGeneric.MakeGenericMethod($ResultType);',
+      '    $netTask = $asTask.Invoke($null, @($WinRtTask));',
+      '    $netTask.Wait(7000) | Out-Null;',
+      '    if ($netTask.IsCompleted) { return $netTask.Result } else { return $null }',
+      '  }',
+      '  [Windows.Devices.Geolocation.Geolocator, Windows.Devices.Geolocation, ContentType=WindowsRuntime] | Out-Null;',
+      '  $g = New-Object Windows.Devices.Geolocation.Geolocator;',
+      '  $g.DesiredAccuracy = [Windows.Devices.Geolocation.PositionAccuracy]::High;',
+      '  $pos = Await-WinRT ($g.GetGeopositionAsync()) ([Windows.Devices.Geolocation.Geoposition]);',
+      '  if ($pos -and $pos.Coordinate) {',
+      '    $c = $pos.Coordinate.Point.Position;',
+      '    $acc = $pos.Coordinate.Accuracy;',
+      '    Write-Output ("OK,{0},{1},{2}" -f $c.Latitude, $c.Longitude, $acc);',
+      '    exit 0;',
+      '  }',
+      '} catch {}',
+      'try {',
+      '  Add-Type -AssemblyName System.Device;',
+      '  $w = New-Object System.Device.Location.GeoCoordinateWatcher([System.Device.Location.GeoPositionAccuracy]::High);',
+      '  $w.Start();',
+      '  $limit = (Get-Date).AddSeconds(6);',
+      '  while (($w.Status -ne "Ready" -or $w.Position.Location.IsUnknown) -and (Get-Date) -lt $limit) { Start-Sleep -Milliseconds 200 }',
+      '  $st = $w.Permission.ToString();',
+      '  $loc = $w.Position.Location;',
+      '  $w.Stop();',
+      '  if (-not $loc.IsUnknown) { Write-Output ("OK,{0},{1},{2}" -f $loc.Latitude, $loc.Longitude, $loc.HorizontalAccuracy); exit 0 }',
+      '  if ($st -eq "Denied") { Write-Output "DENIED"; exit 0 }',
+      '} catch {}',
+      'Write-Output "UNAVAILABLE";'
     ].join(' ');
 
     execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-      { timeout: 8500, windowsHide: true },
+      { timeout: 14000, windowsHide: true },
       (err, stdout) => {
-        if (err || !stdout) return resolve(null);
+        if (err || !stdout) {
+          return resolve({ ok: false, code: 'win_error', error: 'Windows位置情報API呼び出しに失敗しました' });
+        }
         const line = stdout.trim().split(/\r?\n/).pop() || '';
-        const parts = line.split(',');
-        if (parts.length >= 2) {
-          const lat = Number(parts[0]);
-          const lng = Number(parts[1]);
-          const accuracy = parts[2] ? Number(parts[2]) : null;
+        if (line === 'DENIED') {
+          return resolve({ ok: false, code: 'denied', error: 'Windowsの位置情報プライバシー設定がOFFになっています' });
+        }
+        if (line.startsWith('OK,')) {
+          const parts = line.split(',');
+          const lat = Number(parts[1]);
+          const lng = Number(parts[2]);
+          const accuracy = parts[3] ? Number(parts[3]) : null;
           if (!Number.isNaN(lat) && !Number.isNaN(lng) && (lat !== 0 || lng !== 0)) {
             return resolve({ ok: true, lat, lng, accuracy, source: 'windows-os' });
           }
         }
-        resolve(null);
+        resolve({ ok: false, code: 'unavailable', error: 'Windows位置情報サービスがOFFまたはWi-Fi未検出です' });
       }
     );
   });
@@ -276,7 +553,7 @@ async function fetchIpFallbackLocation() {
       const controller = new AbortController();
       const tid = setTimeout(() => controller.abort(), 5500);
       const res = await net.fetch(p.url, {
-        headers: { 'User-Agent': 'GEO-SENTINEL/2.6.2 (Desktop Disaster Monitor)' },
+        headers: { 'User-Agent': 'GEO-SENTINEL/3.3.1 (Desktop Disaster Monitor)' },
         signal: controller.signal
       });
       clearTimeout(tid);
@@ -292,11 +569,46 @@ async function fetchIpFallbackLocation() {
 }
 
 ipcMain.handle('geo:get-location', async () => {
-  if (process.platform === 'win32') {
-    const winLoc = await fetchWindowsNativeLocation();
-    if (winLoc && winLoc.ok) return winLoc;
+  let nativeRes = null;
+  if (process.platform === 'darwin') {
+    nativeRes = await fetchMacNativeLocation();
+  } else if (process.platform === 'win32') {
+    nativeRes = await fetchWindowsNativeLocation();
   }
-  return await fetchIpFallbackLocation();
+
+  if (nativeRes && nativeRes.ok) {
+    return nativeRes;
+  }
+
+  const ipRes = await fetchIpFallbackLocation();
+  if (ipRes && ipRes.ok) {
+    return {
+      ...ipRes,
+      nativeCode: nativeRes ? nativeRes.code : 'unsupported',
+      nativeError: nativeRes ? nativeRes.error : ''
+    };
+  }
+  return {
+    ok: false,
+    code: nativeRes ? nativeRes.code : 'failed',
+    error: (nativeRes && nativeRes.error) || (ipRes && ipRes.error) || '現在地を取得できませんでした'
+  };
+});
+
+ipcMain.handle('geo:open-settings', async () => {
+  try {
+    if (process.platform === 'darwin') {
+      await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices');
+      return { ok: true };
+    }
+    if (process.platform === 'win32') {
+      await shell.openExternal('ms-settings:privacy-location');
+      return { ok: true };
+    }
+    return { ok: false };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
 });
 
 ipcMain.handle('bases:load', async () => {
@@ -327,7 +639,7 @@ ipcMain.handle('api:fetch-json', async (_e, { url, method = 'GET', body = null, 
     const res = await net.fetch(url, {
       method,
       headers: {
-        'User-Agent': 'GEO-SENTINEL/2.6.2 (Desktop Disaster Monitor)',
+        'User-Agent': 'GEO-SENTINEL/3.3.1 (Desktop Disaster Monitor)',
         ...headers
       },
       body: body || undefined,
@@ -403,6 +715,195 @@ ipcMain.handle('pdf:export-checksheet', async (_e, { html, defaultFilename }) =>
     if (!pdfWin.isDestroyed()) pdfWin.close();
     return { ok: false, error: err.message };
   }
+});
+
+
+// =========================================================
+// AI Route Safety Diagnosis IPC (Gemini API & Local Ollama)
+// =========================================================
+function stripThinkBlocks(text) {
+  if (typeof text !== 'string') return '';
+  return text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+}
+
+ipcMain.handle('ai:ollama-models', async (_e, baseUrl = 'http://127.0.0.1:11434') => {
+  try {
+    const cleanBase = String(baseUrl || 'http://127.0.0.1:11434').trim().replace(/\/+$/, '');
+    const controller = new AbortController();
+    const tid = setTimeout(() => controller.abort(), 5000);
+    const res = await net.fetch(`${cleanBase}/api/tags`, { signal: controller.signal });
+    clearTimeout(tid);
+    if (!res.ok) return { ok: false, error: `Ollama HTTP ${res.status}` };
+    const data = await res.json();
+    const models = Array.isArray(data && data.models)
+      ? data.models.map((m) => m.name).filter(Boolean)
+      : [];
+    return { ok: true, models };
+  } catch (err) {
+    return { ok: false, error: err.message || 'Ollamaに接続できません (ollama serve が起動中か確認してください)' };
+  }
+});
+
+ipcMain.handle('ai:diagnose', async (_e, payload = {}) => {
+  const {
+    provider = 'gemini',
+    apiKey = '',
+    model = '',
+    ollamaUrl = 'http://127.0.0.1:11434',
+    systemPrompt = '',
+    userPrompt = '',
+    imageBase64 = null
+  } = payload;
+
+  if (provider === 'gemini') {
+    const key = String(apiKey || '').trim();
+    const mdl = String(model || 'gemini-3.8-flash').trim();
+    if (!key) return { ok: false, error: 'Gemini APIキーが未設定です。⚙設定タブで入力してください。' };
+    try {
+      const parts = [{ text: userPrompt }];
+      let usedVision = false;
+      if (imageBase64 && typeof imageBase64 === 'string') {
+        const cleanB64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+        parts.push({ inline_data: { mime_type: 'image/jpeg', data: cleanB64 } });
+        usedVision = true;
+      }
+
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mdl)}:generateContent?key=${encodeURIComponent(key)}`;
+      const bodyObj = {
+        system_instruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts }],
+        generationConfig: {
+          temperature: 0.25,
+          maxOutputTokens: 1800
+        }
+      };
+
+      const controller = new AbortController();
+      const tid = setTimeout(() => controller.abort(), 45000);
+      const res = await net.fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bodyObj),
+        signal: controller.signal
+      });
+      clearTimeout(tid);
+
+      const rawText = await res.text();
+      let json = null;
+      try { json = JSON.parse(rawText); } catch (_) {}
+
+      if (!res.ok) {
+        const apiMsg = json && json.error && json.error.message ? json.error.message : `HTTP ${res.status}`;
+        return { ok: false, error: `Gemini APIエラー (${res.status}): ${apiMsg}` };
+      }
+
+      const cand = json && Array.isArray(json.candidates) ? json.candidates[0] : null;
+      const outParts = cand && cand.content && Array.isArray(cand.content.parts) ? cand.content.parts : [];
+      const textOut = outParts.map((p) => p.text || '').join('\n').trim();
+      if (!textOut) return { ok: false, error: 'Geminiから有効な診断テキストを取得できませんでした。' };
+
+      return { ok: true, text: textOut, provider: 'gemini', model: mdl, usedVision };
+    } catch (err) {
+      return { ok: false, error: `Gemini通信エラー: ${err.message || 'タイムアウトまたは接続失敗'}` };
+    }
+  }
+
+  if (provider === 'ollama') {
+    const cleanBase = String(ollamaUrl || 'http://127.0.0.1:11434').trim().replace(/\/+$/, '');
+    let mdl = String(model || 'gemma4:26b').trim();
+    let autoSwitchedNote = '';
+
+    // Pre-check Ollama availability & auto-resolve installed model so it never fails on missing tag
+    try {
+      const tCtrl = new AbortController();
+      const tId = setTimeout(() => tCtrl.abort(), 3500);
+      const tagRes = await net.fetch(`${cleanBase}/api/tags`, { signal: tCtrl.signal });
+      clearTimeout(tId);
+      if (!tagRes.ok) {
+        return { ok: false, fallbackBuiltin: true, error: `ローカルOllama応答エラー (HTTP ${tagRes.status})` };
+      }
+      const tagData = await tagRes.json();
+      const installed = Array.isArray(tagData && tagData.models)
+        ? tagData.models.map((m) => m.name).filter(Boolean)
+        : [];
+      if (!installed.length) {
+        return {
+          ok: false,
+          fallbackBuiltin: true,
+          error: 'Ollamaは起動中ですがモデル未導入です（例: ollama pull gemma4:26b）'
+        };
+      }
+      const exactMatch = installed.find((n) => n === mdl || n === `${mdl}:latest` || n.startsWith(`${mdl}:`));
+      if (!exactMatch) {
+        // Automatically select the strongest installed local model
+        const prefOrder = ['gemma4:31b', 'gemma4:26b', 'gemma4:12b', 'gemma4', 'qwen3:32b', 'qwen3:14b', 'qwen3', 'gemma3:27b', 'gemma3:12b', 'gemma3', 'qwen2.5', 'llama3'];
+        let chosen = null;
+        for (const pref of prefOrder) {
+          chosen = installed.find((n) => n.toLowerCase().includes(pref));
+          if (chosen) break;
+        }
+        mdl = chosen || installed[0];
+        autoSwitchedNote = `導入済モデル ${mdl} を自動選択`;
+      } else {
+        mdl = exactMatch;
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        fallbackBuiltin: true,
+        error: 'ローカルOllama未起動/未導入のため内蔵無料推論へ切替可能'
+      };
+    }
+
+    const callOllama = async (withImage) => {
+      const userMsg = { role: 'user', content: userPrompt };
+      if (withImage && imageBase64 && typeof imageBase64 === 'string') {
+        userMsg.images = [imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '')];
+      }
+      const controller = new AbortController();
+      const tid = setTimeout(() => controller.abort(), 95000);
+      const res = await net.fetch(`${cleanBase}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: mdl,
+          stream: false,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            userMsg
+          ],
+          options: { temperature: 0.25 }
+        }),
+        signal: controller.signal
+      });
+      clearTimeout(tid);
+      const rawText = await res.text();
+      let json = null;
+      try { json = JSON.parse(rawText); } catch (_) {}
+      return { ok: res.ok, status: res.status, json, rawText };
+    };
+
+    try {
+      let usedVision = Boolean(imageBase64);
+      let resp = await callOllama(usedVision);
+      if (!resp.ok && usedVision) {
+        usedVision = false;
+        resp = await callOllama(false);
+      }
+      if (!resp.ok) {
+        const msg = (resp.json && resp.json.error) ? resp.json.error : `HTTP ${resp.status}`;
+        return { ok: false, fallbackBuiltin: true, error: `Ollamaエラー: ${msg}` };
+      }
+      const rawContent = (resp.json && resp.json.message && resp.json.message.content) ? resp.json.message.content : '';
+      const cleaned = stripThinkBlocks(rawContent) || rawContent.trim();
+      if (!cleaned) return { ok: false, fallbackBuiltin: true, error: 'Ollamaから空の応答が返されました。' };
+      return { ok: true, text: cleaned, provider: 'ollama', model: mdl, usedVision, note: autoSwitchedNote };
+    } catch (err) {
+      return { ok: false, fallbackBuiltin: true, error: `Ollama通信エラー: ${err.message || 'タイムアウト'}` };
+    }
+  }
+
+  return { ok: false, error: `未対応のプロバイダー: ${provider}` };
 });
 
 app.whenReady().then(() => {
