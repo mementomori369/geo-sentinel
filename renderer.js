@@ -1,4 +1,4 @@
-// GEO-SENTINEL v3.4.1 Renderer
+// GEO-SENTINEL v3.4.2 Renderer
 (() => {
   const api = window.sentinelAPI;
 
@@ -7067,7 +7067,7 @@
 
   <div class="footer">
     <span>出典: 国土地理院 / 国土交通省重ねるハザードマップ / 防災科研 J-SHIS / 気象庁 / OpenStreetMap</span>
-    <span>GEO-SENTINEL v3.4.1</span>
+    <span>GEO-SENTINEL v3.4.2</span>
   </div>
 </body>
 </html>`;
@@ -7968,12 +7968,14 @@
   // v3.4.0: ConoHa Update Manager (Progress / Completion / Latest Indicator)
   // =========================================================
   const updateState = {
-    currentVersion: '3.4.1',
+    currentVersion: '3.4.2',
+    platform: '',
     platformLabel: '---',
     latestInfo: null,
     isChecking: false,
     isDownloading: false,
     downloadedFilePath: '',
+    downloadedIsExe: false,
     releasePage: 'https://arayashiki.link/apps/bareq/geo-sentinel/'
   };
 
@@ -8049,9 +8051,15 @@
       if (hdrLbl) hdrLbl.textContent = `↻ 更新 v${res.latestVersion}`;
 
       setUpdateStatusBanner('available', '✦', `新バージョン v${res.latestVersion} が利用可能です！（現在 v${res.currentVersion}）`);
+      const isWinExe = (res.platform === 'win32' || updateState.platform === 'win32') && String(res.fileName || res.downloadUrl || '').toLowerCase().endsWith('.exe');
+      if ($('upd-auto-install-row')) {
+        $('upd-auto-install-row').classList.toggle('hidden', !isWinExe);
+      }
       if ($('btn-upd-download')) {
         if (res.downloadUrl) {
-          $('btn-upd-download').textContent = `⬇ v${res.latestVersion} をダウンロード`;
+          $('btn-upd-download').textContent = isWinExe
+            ? `⬇ v${res.latestVersion} をダウンロードして自動更新`
+            : `⬇ v${res.latestVersion} をダウンロード`;
           $('btn-upd-download').classList.remove('hidden');
         } else {
           $('btn-upd-download').classList.add('hidden');
@@ -8067,11 +8075,27 @@
     }
   }
 
+  async function launchDownloadedInstaller() {
+    if (!updateState.downloadedFilePath) return;
+    if (updateState.downloadedIsExe && api && typeof api.installUpdateNow === 'function') {
+      setUpdateStatusBanner('available', '▶', 'アプリを終了して .exe インストーラーを起動しています（更新完了後に自動再起動します）...');
+      if ($('btn-upd-open-file')) $('btn-upd-open-file').disabled = true;
+      const r = await api.installUpdateNow(updateState.downloadedFilePath);
+      if (!r || !r.ok) {
+        if ($('btn-upd-open-file')) $('btn-upd-open-file').disabled = false;
+        setUpdateStatusBanner('error', '⚠', (r && r.error) ? r.error : 'インストーラーを起動できませんでした');
+      }
+      return;
+    }
+    api.openDownloadedFile(updateState.downloadedFilePath);
+  }
+
   async function startUpdateDownload() {
     const info = updateState.latestInfo;
     if (!info || !info.downloadUrl || updateState.isDownloading) return;
     updateState.isDownloading = true;
     updateState.downloadedFilePath = '';
+    updateState.downloadedIsExe = false;
 
     if ($('btn-upd-download')) $('btn-upd-download').classList.add('hidden');
     if ($('btn-upd-recheck')) $('btn-upd-recheck').disabled = true;
@@ -8080,26 +8104,46 @@
     if ($('upd-progress-wrap')) $('upd-progress-wrap').classList.remove('hidden');
     if ($('upd-prog-fill')) $('upd-prog-fill').style.width = '0%';
     if ($('upd-prog-pct')) $('upd-prog-pct').textContent = '0%';
-    setUpdateStatusBanner('available', '⬇', `v${info.latestVersion} をダウンロード中... (${info.fileName || '更新パッケージ'})`);
+    setUpdateStatusBanner('available', '⬇', `v${info.latestVersion} をダウンロード中... (${info.fileName || '更新インストーラー'})`);
 
-    const res = await api.downloadUpdate({ url: info.downloadUrl, fileName: info.fileName });
+    const res = await api.downloadUpdate({
+      url: info.downloadUrl,
+      fallbackUrl: info.fallbackUrl || '',
+      fileName: info.fileName
+    });
     updateState.isDownloading = false;
     if ($('btn-upd-cancel')) $('btn-upd-cancel').classList.add('hidden');
     if ($('btn-upd-recheck')) $('btn-upd-recheck').disabled = false;
 
     if (res && res.ok) {
       updateState.downloadedFilePath = res.filePath;
+      updateState.downloadedIsExe = Boolean(res.isExe || String(res.fileName || '').toLowerCase().endsWith('.exe'));
       if ($('upd-prog-fill')) $('upd-prog-fill').style.width = '100%';
       if ($('upd-prog-pct')) $('upd-prog-pct').textContent = '100%';
-      if ($('upd-prog-label')) $('upd-prog-label').textContent = 'ダウンロード完了';
-      setUpdateStatusBanner('latest', '✓', `更新完了準備OK！v${info.latestVersion} のダウンロードが完了しました`);
+      if ($('upd-prog-label')) $('upd-prog-label').textContent = 'ダウンロード・整合性チェック完了';
       if ($('upd-done-path')) $('upd-done-path').textContent = `保存先: ${res.filePath}`;
+      if ($('btn-upd-open-file')) {
+        $('btn-upd-open-file').disabled = false;
+        $('btn-upd-open-file').textContent = updateState.downloadedIsExe
+          ? '▶ 今すぐ上書き更新＆自動再起動'
+          : '▶ インストーラー (.dmg) を開く';
+      }
       if ($('upd-done-box')) $('upd-done-box').classList.remove('hidden');
-      api.notify({
-        title: `GEO-SENTINEL v${info.latestVersion} ダウンロード完了`,
-        body: `${res.fileName} を保存しました。開いてアップデートを完了してください。`,
-        silent: state.muted
-      });
+
+      const autoExec = updateState.downloadedIsExe && $('upd-auto-install') && $('upd-auto-install').checked;
+      if (autoExec) {
+        setUpdateStatusBanner('latest', '✓', `v${info.latestVersion} 準備完了！まもなく自動で終了して上書き更新＆再起動します...`);
+        if ($('upd-done-title')) $('upd-done-title').textContent = '✓ 自動アップデートを開始します（操作不要）';
+        setTimeout(() => launchDownloadedInstaller(), 1100);
+      } else {
+        setUpdateStatusBanner('latest', '✓', `更新準備OK！v${info.latestVersion} のダウンロードが完了しました`);
+        if ($('upd-done-title')) $('upd-done-title').textContent = '✓ 更新ファイルのダウンロードが完了しました';
+        api.notify({
+          title: `GEO-SENTINEL v${info.latestVersion} ダウンロード完了`,
+          body: `${res.fileName} を保存しました。ボタンからアップデートを完了してください。`,
+          silent: state.muted
+        });
+      }
     } else if (res && res.canceled) {
       setUpdateStatusBanner('idle', '■', 'ダウンロードをキャンセルしました');
       if ($('btn-upd-download')) $('btn-upd-download').classList.remove('hidden');
@@ -8114,6 +8158,9 @@
       if (!p) return;
       if (p.phase === 'connecting') {
         if ($('upd-prog-label')) $('upd-prog-label').textContent = `サーバー接続中: ${p.fileName || ''}`;
+      } else if (p.phase === 'verifying') {
+        if ($('upd-prog-label')) $('upd-prog-label').textContent = `ファイル破損・整合性をチェック中...`;
+        if ($('upd-prog-pct')) $('upd-prog-pct').textContent = '99%';
       } else if (p.phase === 'downloading') {
         const pct = Math.max(0, Math.min(100, Number(p.percent) || 0));
         if ($('upd-prog-fill')) $('upd-prog-fill').style.width = `${pct}%`;
@@ -8147,9 +8194,7 @@
   });
   if ($('btn-upd-download')) $('btn-upd-download').addEventListener('click', startUpdateDownload);
   if ($('btn-upd-cancel')) $('btn-upd-cancel').addEventListener('click', () => api.cancelUpdateDownload());
-  if ($('btn-upd-open-file')) $('btn-upd-open-file').addEventListener('click', () => {
-    if (updateState.downloadedFilePath) api.openDownloadedFile(updateState.downloadedFilePath);
-  });
+  if ($('btn-upd-open-file')) $('btn-upd-open-file').addEventListener('click', launchDownloadedInstaller);
   if ($('btn-upd-reveal-file')) $('btn-upd-reveal-file').addEventListener('click', () => {
     api.revealDownloadedFile(updateState.downloadedFilePath);
   });
@@ -8160,7 +8205,8 @@
   if (api && typeof api.getAppInfo === 'function') {
     api.getAppInfo().then((info) => {
       if (!info) return;
-      updateState.currentVersion = info.version || '3.4.1';
+      updateState.currentVersion = info.version || '3.4.2';
+      updateState.platform = info.platform || '';
       updateState.platformLabel = info.platformLabel || '---';
       if ($('upd-cur-ver')) $('upd-cur-ver').textContent = `v${updateState.currentVersion}`;
       if ($('upd-platform-label')) $('upd-platform-label').textContent = updateState.platformLabel;

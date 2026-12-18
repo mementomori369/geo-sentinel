@@ -5,7 +5,7 @@ const os = require('os');
 const http = require('http');
 const https = require('https');
 const tls = require('tls');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 
 const CONOHA_BASE_URL = 'https://arayashiki.link/apps/bareq/geo-sentinel/';
 const CONOHA_UPDATE_JSON_URL = `${CONOHA_BASE_URL}latest.json`;
@@ -81,6 +81,10 @@ function createWindow() {
       event.preventDefault();
       mainWindow.hide();
     }
+  });
+
+  mainWindow.on('session-end', () => {
+    isQuitting = true;
   });
 }
 
@@ -240,9 +244,9 @@ function writeMacLocatorPlist(plistPath) {
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>3.4.1</string>
+  <string>3.4.2</string>
   <key>CFBundleVersion</key>
-  <string>341</string>
+  <string>342</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
   <key>LSUIElement</key>
@@ -563,7 +567,7 @@ async function fetchIpFallbackLocation() {
       const controller = new AbortController();
       const tid = setTimeout(() => controller.abort(), 5500);
       const res = await net.fetch(p.url, {
-        headers: { 'User-Agent': 'GEO-SENTINEL/3.4.1 (Desktop Disaster Monitor)' },
+        headers: { 'User-Agent': 'GEO-SENTINEL/3.4.2 (Desktop Disaster Monitor)' },
         signal: controller.signal
       });
       clearTimeout(tid);
@@ -649,7 +653,7 @@ ipcMain.handle('api:fetch-json', async (_e, { url, method = 'GET', body = null, 
     const res = await net.fetch(url, {
       method,
       headers: {
-        'User-Agent': 'GEO-SENTINEL/3.4.1 (Desktop Disaster Monitor)',
+        'User-Agent': 'GEO-SENTINEL/3.4.2 (Desktop Disaster Monitor)',
         ...headers
       },
       body: body || undefined,
@@ -1027,7 +1031,7 @@ function selectPlatformDownload(downloadsObj = {}) {
     return downloadsObj.mac_x64 || downloadsObj.macX64 || downloadsObj.mac_intel || downloadsObj.mac || null;
   }
   if (plat === 'win32') {
-    return downloadsObj.win_x64 || downloadsObj.winX64 || downloadsObj.win_zip || downloadsObj.win || null;
+    return downloadsObj.win_x64_exe || downloadsObj.win_exe || downloadsObj.win_x64 || downloadsObj.winX64 || downloadsObj.win || null;
   }
   return downloadsObj.linux || downloadsObj.mac_arm64 || null;
 }
@@ -1036,8 +1040,41 @@ function getPlatformLabel() {
   if (process.platform === 'darwin') {
     return process.arch === 'arm64' ? 'macOS (Apple Silicon)' : 'macOS (Intel)';
   }
-  if (process.platform === 'win32') return 'Windows (64bit ZIP)';
+  if (process.platform === 'win32') return 'Windows (64bit 単体.exe インストーラー)';
   return `${process.platform} (${process.arch})`;
+}
+
+function buildGithubFallbackAssetUrl(version, fileName) {
+  if (!version || !fileName) return '';
+  const cleanVer = String(version).replace(/^v/i, '').trim();
+  return `https://github.com/mementomori369/geo-sentinel/releases/download/v${encodeURIComponent(cleanVer)}/${encodeURIComponent(fileName)}`;
+}
+
+function validateDownloadedInstaller(filePath, fileName, receivedBytes) {
+  const lower = String(fileName || filePath || '').toLowerCase();
+  // Real Electron installers (.exe / .dmg) are always well over 5 MB; reject tiny HTML 404 or truncated payloads
+  if (receivedBytes < 5 * 1024 * 1024) {
+    return { ok: false, error: `ダウンロードファイルが小さすぎます (${(receivedBytes / 1024 / 1024).toFixed(2)} MB)。サーバー側のファイル配置を確認してください。` };
+  }
+  try {
+    const fd = fs.openSync(filePath, 'r');
+    const head = Buffer.alloc(64);
+    const bytesRead = fs.readSync(fd, head, 0, 64, 0);
+    fs.closeSync(fd);
+    const headStr = head.slice(0, bytesRead).toString('utf-8').trim().toLowerCase();
+    if (headStr.startsWith('<!doctype') || headStr.startsWith('<html') || headStr.startsWith('<?xml')) {
+      return { ok: false, error: 'サーバーからインストーラー本体ではなくHTMLエラーページが返されました。' };
+    }
+    if (lower.endsWith('.exe')) {
+      // Valid Windows PE executable must start with 'MZ' (0x4D 0x5A)
+      if (bytesRead < 2 || head[0] !== 0x4D || head[1] !== 0x5A) {
+        return { ok: false, error: 'ダウンロードした.exeファイルが破損しています（実行ファイルヘッダー不一致）。' };
+      }
+    }
+  } catch (err) {
+    return { ok: false, error: `ファイル検証エラー: ${err.message}` };
+  }
+  return { ok: true };
 }
 
 ipcMain.handle('app:get-info', async () => ({
@@ -1069,6 +1106,7 @@ ipcMain.handle('update:check', async () => {
         const fileName = (dlEntry && typeof dlEntry === 'object' && dlEntry.fileName)
           ? dlEntry.fileName
           : (downloadUrl ? decodeURIComponent(path.basename(new URL(downloadUrl).pathname)) : '');
+        const fallbackUrl = buildGithubFallbackAssetUrl(latestVersion, fileName);
         return {
           ok: true,
           source: 'conoha',
@@ -1080,9 +1118,11 @@ ipcMain.handle('update:check', async () => {
           releaseDate: data.releaseDate || data.releasedAt || '',
           notes: Array.isArray(data.notes) ? data.notes.join('\n') : String(data.notes || data.releaseNotes || ''),
           downloadUrl,
+          fallbackUrl,
           fileName,
           sha256,
           releasePage: data.releasePage || CONOHA_BASE_URL,
+          platform: process.platform,
           platformLabel: getPlatformLabel()
         };
       }
@@ -1110,10 +1150,15 @@ ipcMain.handle('update:check', async () => {
             return nm.endsWith('.dmg') && want.some((k) => nm.includes(k));
           });
         } else if (process.platform === 'win32') {
+          // Prioritize standalone .exe (NSIS installer) — zero ZIP extraction required!
           picked = assets.find((a) => {
             const nm = String(a.name || '').toLowerCase();
-            return nm.includes('win') && nm.endsWith('.zip');
-          });
+            return nm.endsWith('.exe') && (nm.includes('setup') || nm.includes('win') || nm.includes('x64'));
+          }) || assets.find((a) => String(a.name || '').toLowerCase().endsWith('.exe'))
+            || assets.find((a) => {
+              const nm = String(a.name || '').toLowerCase();
+              return nm.includes('win') && nm.endsWith('.zip');
+            });
         }
         const cmp = compareSemver(latestVersion, currentVersion);
         return {
@@ -1127,9 +1172,11 @@ ipcMain.handle('update:check', async () => {
           releaseDate: rel.published_at ? String(rel.published_at).slice(0, 10) : '',
           notes: String(rel.body || ''),
           downloadUrl: picked ? picked.browser_download_url : '',
+          fallbackUrl: '',
           fileName: picked ? picked.name : '',
           sha256: '',
           releasePage: rel.html_url || GITHUB_RELEASES_PAGE,
+          platform: process.platform,
           platformLabel: getPlatformLabel()
         };
       }
@@ -1142,6 +1189,7 @@ ipcMain.handle('update:check', async () => {
     error: `更新情報を取得できませんでした（ConoHa: ${conohaErr}）`,
     updateUrl: CONOHA_UPDATE_JSON_URL,
     releasePage: GITHUB_RELEASES_PAGE,
+    platform: process.platform,
     platformLabel: getPlatformLabel()
   };
 });
@@ -1155,8 +1203,9 @@ ipcMain.handle('update:cancel', async () => {
   return { ok: false };
 });
 
-ipcMain.handle('update:download', async (_e, { url, fileName }) => {
-  if (!url || typeof url !== 'string' || !/^https?:\/\//i.test(url)) {
+ipcMain.handle('update:download', async (_e, { url, fallbackUrl = '', fileName = '' }) => {
+  const candidates = [url, fallbackUrl].filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u));
+  if (!candidates.length) {
     return { ok: false, error: '有効なダウンロードURLがありません' };
   }
   if (typeof activeDownloadAbort === 'function') {
@@ -1164,17 +1213,23 @@ ipcMain.handle('update:download', async (_e, { url, fileName }) => {
     activeDownloadAbort = null;
   }
 
-  const downloadsDir = app.getPath('downloads');
+  const targetDir = process.platform === 'win32'
+    ? path.join(app.getPath('temp'), 'GEO-SENTINEL-Updates')
+    : app.getPath('downloads');
+  try { fs.mkdirSync(targetDir, { recursive: true }); } catch (_) {}
+
   let safeName = String(fileName || '').trim();
   if (!safeName) {
     try {
-      safeName = decodeURIComponent(path.basename(new URL(url).pathname));
+      safeName = decodeURIComponent(path.basename(new URL(candidates[0]).pathname));
     } catch (_) {
-      safeName = `GEO-SENTINEL-update-${Date.now()}.zip`;
+      safeName = process.platform === 'win32'
+        ? `GEO-SENTINEL-update-${Date.now()}-setup.exe`
+        : `GEO-SENTINEL-update-${Date.now()}.dmg`;
     }
   }
   safeName = safeName.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
-  const destPath = path.join(downloadsDir, safeName);
+  const destPath = path.join(targetDir, safeName);
   const partPath = `${destPath}.part`;
 
   const emitProgress = (payload) => {
@@ -1183,7 +1238,7 @@ ipcMain.handle('update:download', async (_e, { url, fileName }) => {
     }
   };
 
-  return new Promise((resolve) => {
+  const downloadOneUrl = (initialUrl) => new Promise((resolve) => {
     let settled = false;
     let currentReq = null;
     let fileStream = null;
@@ -1245,8 +1300,7 @@ ipcMain.handle('update:download', async (_e, { url, fileName }) => {
         if (status < 200 || status >= 300) {
           res.resume();
           cleanupPart();
-          emitProgress({ phase: 'error', error: `HTTP ${status}`, fileName: safeName });
-          return finish({ ok: false, error: `ダウンロード失敗 (HTTP ${status})` });
+          return finish({ ok: false, status, error: `ダウンロード失敗 (HTTP ${status})` });
         }
 
         const totalBytes = parseInt(res.headers['content-length'] || '0', 10) || 0;
@@ -1263,7 +1317,6 @@ ipcMain.handle('update:download', async (_e, { url, fileName }) => {
 
         fileStream.on('error', (err) => {
           cleanupPart();
-          emitProgress({ phase: 'error', error: err.message, fileName: safeName });
           finish({ ok: false, error: `書き込みエラー: ${err.message}` });
         });
 
@@ -1284,16 +1337,21 @@ ipcMain.handle('update:download', async (_e, { url, fileName }) => {
         fileStream.on('finish', () => {
           if (settled) return;
           fileStream.close(() => {
+            emitProgress({ phase: 'verifying', receivedBytes, totalBytes: totalBytes || receivedBytes, percent: 99, speedKbps: 0, fileName: safeName });
+            const check = validateDownloadedInstaller(partPath, safeName, receivedBytes);
+            if (!check.ok) {
+              cleanupPart();
+              return finish({ ok: false, error: check.error });
+            }
             try {
               if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
               fs.renameSync(partPath, destPath);
             } catch (err) {
               cleanupPart();
-              emitProgress({ phase: 'error', error: err.message, fileName: safeName });
               return finish({ ok: false, error: `ファイル確定エラー: ${err.message}` });
             }
             emitProgress({ phase: 'completed', receivedBytes, totalBytes: totalBytes || receivedBytes, percent: 100, speedKbps: 0, fileName: safeName, filePath: destPath });
-            finish({ ok: true, filePath: destPath, fileName: safeName, sizeBytes: receivedBytes });
+            finish({ ok: true, filePath: destPath, fileName: safeName, sizeBytes: receivedBytes, isExe: safeName.toLowerCase().endsWith('.exe') });
           });
         });
       });
@@ -1305,24 +1363,83 @@ ipcMain.handle('update:download', async (_e, { url, fileName }) => {
         if (settled) return;
         cleanupPart();
         const msg = err && err.message ? err.message : 'ネットワークエラー';
-        emitProgress({ phase: 'error', error: msg, fileName: safeName });
         finish({ ok: false, error: `ダウンロードエラー: ${msg}` });
       });
       currentReq.end();
     };
 
-    startDownload(url, 6);
+    startDownload(initialUrl, 6);
   });
+
+  let lastResult = null;
+  for (let i = 0; i < candidates.length; i++) {
+    lastResult = await downloadOneUrl(candidates[i]);
+    if (lastResult.ok || lastResult.canceled) return lastResult;
+  }
+  emitProgress({ phase: 'error', error: (lastResult && lastResult.error) || 'ダウンロード失敗', fileName: safeName });
+  return lastResult || { ok: false, error: 'ダウンロードに失敗しました' };
+});
+
+function isAllowedUpdateFilePath(filePath) {
+  if (!filePath || typeof filePath !== 'string') return false;
+  const resolved = path.resolve(filePath);
+  const dlDir = path.resolve(app.getPath('downloads'));
+  const tmpUpdDir = path.resolve(path.join(app.getPath('temp'), 'GEO-SENTINEL-Updates'));
+  return (resolved.startsWith(dlDir) || resolved.startsWith(tmpUpdDir)) && fs.existsSync(resolved);
+}
+
+ipcMain.handle('update:install-now', async (_e, filePath) => {
+  try {
+    if (!isAllowedUpdateFilePath(filePath)) {
+      return { ok: false, error: '更新ファイルが見つかりません' };
+    }
+    const resolved = path.resolve(filePath);
+    const lower = resolved.toLowerCase();
+
+    if (process.platform === 'win32' && lower.endsWith('.exe')) {
+      // Spawn detached PowerShell waiter (path passed via env var -> immune to Japanese chars/spaces!)
+      // Waits 2s so GEO-SENTINEL fully exits and releases all DLL/ASAR file locks before NSIS overwrites
+      const child = spawn(
+        'powershell.exe',
+        [
+          '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
+          'Start-Sleep -Seconds 2; Start-Process -FilePath $env:GEO_UPD_EXE'
+        ],
+        {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+          env: { ...process.env, GEO_UPD_EXE: resolved }
+        }
+      );
+      child.unref();
+
+      setTimeout(() => {
+        isQuitting = true;
+        if (tray) {
+          try { tray.destroy(); } catch (_) {}
+          tray = null;
+        }
+        app.quit();
+      }, 250);
+
+      return { ok: true, quitting: true };
+    }
+
+    const errMsg = await shell.openPath(resolved);
+    if (errMsg) return { ok: false, error: errMsg };
+    return { ok: true, quitting: false };
+  } catch (err) {
+    return { ok: false, error: err.message || 'インストーラー起動失敗' };
+  }
 });
 
 ipcMain.handle('update:open-file', async (_e, filePath) => {
   try {
-    if (!filePath || typeof filePath !== 'string') return { ok: false, error: 'パス未指定' };
-    const resolved = path.resolve(filePath);
-    const dlDir = path.resolve(app.getPath('downloads'));
-    if (!resolved.startsWith(dlDir) || !fs.existsSync(resolved)) {
+    if (!isAllowedUpdateFilePath(filePath)) {
       return { ok: false, error: 'ダウンロードファイルが見つかりません' };
     }
+    const resolved = path.resolve(filePath);
     const errMsg = await shell.openPath(resolved);
     if (errMsg) return { ok: false, error: errMsg };
     return { ok: true };

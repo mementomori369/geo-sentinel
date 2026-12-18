@@ -1,4 +1,4 @@
-name: Build GEO-SENTINEL (Mac Silicon & Intel + Windows ZIP)
+name: Build GEO-SENTINEL (Mac Silicon & Intel DMG + Windows .exe & ZIP)
 
 on:
   push:
@@ -91,6 +91,7 @@ jobs:
         with:
           name: GEO-SENTINEL-v${{ needs.meta.outputs.version }}-mac-AppleSilicon-arm64
           path: release-mac-arm64/*
+          retention-days: 5
           if-no-files-found: error
 
       - name: Upload macOS Intel Artifact (v${{ needs.meta.outputs.version }})
@@ -98,14 +99,15 @@ jobs:
         with:
           name: GEO-SENTINEL-v${{ needs.meta.outputs.version }}-mac-Intel-x64
           path: release-mac-x64/*
+          retention-days: 5
           if-no-files-found: error
 
   build-win:
-    name: Build Windows Installer ZIP (x64)
+    name: Build Windows NSIS Installer (.exe) + Portable ZIP (x64)
     needs: meta
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'win' }}
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
@@ -119,39 +121,59 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Build Windows Installer (.exe)
+      - name: Build Windows Standalone NSIS (.exe) & Portable (.zip)
         run: npx electron-builder --win --x64 --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
-      - name: Prepare Versioned Windows Installer ZIP Package
+      - name: Verify & Prepare Versioned Windows (.exe + .zip) Packages
         shell: pwsh
         env:
           APP_VER: ${{ needs.meta.outputs.version }}
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path release-win-x64 | Out-Null
-          $exe = "dist\GEO-SENTINEL-v$($env:APP_VER)-win-x64-setup.exe"
-          Copy-Item $exe "release-win-x64\"
 
-          $hash = (Get-FileHash "release-win-x64\GEO-SENTINEL-v$($env:APP_VER)-win-x64-setup.exe" -Algorithm SHA256).Hash
-          "$hash  GEO-SENTINEL-v$($env:APP_VER)-win-x64-setup.exe" | Set-Content -Encoding UTF8 "release-win-x64\SHA256.txt"
+          $exePath = "dist\GEO-SENTINEL-v$($env:APP_VER)-win-x64-setup.exe"
+          $zipPath = "dist\GEO-SENTINEL-v$($env:APP_VER)-win-x64.zip"
+
+          if (-not (Test-Path $exePath)) { throw "NSIS .exe installer not found: $exePath" }
+          if (-not (Test-Path $zipPath)) { throw "Windows portable .zip not found: $zipPath" }
+
+          # Sanity-check PE MZ header and non-trivial file size
+          $bytes = [System.IO.File]::ReadAllBytes($exePath)
+          if ($bytes.Length -lt 10MB -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+            throw "Built NSIS .exe failed PE header/size validation!"
+          }
+
+          Copy-Item $exePath "release-win-x64\"
+          Copy-Item $zipPath "release-win-x64\"
+
+          $exeHash = (Get-FileHash "release-win-x64\GEO-SENTINEL-v$($env:APP_VER)-win-x64-setup.exe" -Algorithm SHA256).Hash
+          $zipHash = (Get-FileHash "release-win-x64\GEO-SENTINEL-v$($env:APP_VER)-win-x64.zip" -Algorithm SHA256).Hash
+          @(
+            "$exeHash  GEO-SENTINEL-v$($env:APP_VER)-win-x64-setup.exe"
+            "$zipHash  GEO-SENTINEL-v$($env:APP_VER)-win-x64.zip"
+          ) | Set-Content -Encoding UTF8 "release-win-x64\SHA256.txt"
 
           @"
-          GEO-SENTINEL v$($env:APP_VER) (Windows 64bit インストーラー) 初回起動ガイド
+          GEO-SENTINEL v$($env:APP_VER) (Windows 64bit 単体インストーラー .exe) 起動ガイド
           ======================================================================
-          1. ZIP をすべて展開してから「GEO-SENTINEL-v$($env:APP_VER)-win-x64-setup.exe」を実行してください。
+          1. 「GEO-SENTINEL-v$($env:APP_VER)-win-x64-setup.exe」をそのままダブルクリックするだけで
+             解凍不要・1クリックでインストールされ、自動的にアプリが起動します。
           2. 初回実行時に「Windows によって PC が保護されました」（SmartScreen）が出た場合は、
-             画面左の「詳細情報」をクリックし、「実行」を押してインストールを進めてください。
+             画面左の「詳細情報」をクリックし、「実行」を押して進めてください。
+          3. インストール後は、アプリ右上の「↻ 更新」ボタンから最新版 .exe を自動更新できます。
           "@ | Set-Content -Encoding UTF8 "release-win-x64\Win初回起動ガイド.txt"
 
-          Get-ChildItem -Path release-win-x64
+          Get-ChildItem -Path release-win-x64 | Format-Table Name, Length
 
-      - name: Upload Windows Installer Artifact ZIP (v${{ needs.meta.outputs.version }})
+      - name: Upload Windows (.exe + .zip) Artifact (v${{ needs.meta.outputs.version }})
         uses: actions/upload-artifact@v6
         with:
           name: GEO-SENTINEL-v${{ needs.meta.outputs.version }}-win-x64
           path: release-win-x64/*
+          retention-days: 5
           if-no-files-found: error
 
   publish-release:
@@ -165,7 +187,7 @@ jobs:
         with:
           path: artifacts
 
-      - name: Package Windows ZIP & Publish Release
+      - name: Publish Mac DMGs + Windows Standalone .exe & ZIP to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           APP_VER: ${{ needs.meta.outputs.version }}
@@ -174,9 +196,12 @@ jobs:
           mkdir -p release-assets
           cp "artifacts/GEO-SENTINEL-v${APP_VER}-mac-AppleSilicon-arm64/GEO-SENTINEL-v${APP_VER}-mac-AppleSilicon-arm64.dmg" release-assets/
           cp "artifacts/GEO-SENTINEL-v${APP_VER}-mac-Intel-x64/GEO-SENTINEL-v${APP_VER}-mac-Intel-x64.dmg" release-assets/
-          (cd "artifacts/GEO-SENTINEL-v${APP_VER}-win-x64" && zip -r "../../release-assets/GEO-SENTINEL-v${APP_VER}-win-x64.zip" .)
+          cp "artifacts/GEO-SENTINEL-v${APP_VER}-win-x64/GEO-SENTINEL-v${APP_VER}-win-x64-setup.exe" release-assets/
+          cp "artifacts/GEO-SENTINEL-v${APP_VER}-win-x64/GEO-SENTINEL-v${APP_VER}-win-x64.zip" release-assets/
+
+          ls -lh release-assets
 
           gh release create "v${APP_VER}" release-assets/* \
             --title "GEO-SENTINEL v${APP_VER}" \
-            --notes "macOS Apple Silicon (arm64) DMG / macOS Intel (x64) DMG / Windows 64bit ZIP" \
+            --notes "macOS Apple Silicon (arm64) DMG / macOS Intel (x64) DMG / Windows 64bit 単体インストーラー (.exe) / Windows 64bit ポータブル (.zip)" \
             --latest || gh release upload "v${APP_VER}" release-assets/* --clobber

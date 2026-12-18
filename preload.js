@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('sentinelAPI', {
   checkUpdate: () => ipcRenderer.invoke('update:check'),
   downloadUpdate: (payload) => ipcRenderer.invoke('update:download', payload),
   cancelUpdateDownload: () => ipcRenderer.invoke('update:cancel'),
+  installUpdateNow: (filePath) => ipcRenderer.invoke('update:install-now', filePath),
   openDownloadedFile: (filePath) => ipcRenderer.invoke('update:open-file', filePath),
   revealDownloadedFile: (filePath) => ipcRenderer.invoke('update:reveal-file', filePath),
   onUpdateProgress: (cb) => ipcRenderer.on('update:progress', (_e, data) => cb(data)),

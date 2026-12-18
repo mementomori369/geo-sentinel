@@ -1,25 +1,25 @@
 {
   "app": "GEO-SENTINEL",
-  "version": "3.4.1",
-  "releaseDate": "2026-12-18",
+  "version": "3.4.2",
+  "releaseDate": "2026-12-19",
   "releasePage": "https://arayashiki.link/apps/bareq/geo-sentinel/",
   "notes": [
-    "・UIのチラつきを根本修正（透明ウィンドウ＋ネストbackdrop-filter＋常時60fps描画の競合を解消）",
-    "・macOS Tahoe対応の1024×1024完全不透明8bit RGBアイコンへ刷新し、白い枠・台紙が出ないよう修正",
-    "・サブモニター進捗バーをGPU合成(scaleX)化し、アイドル時の画面再描画ゼロで省電力・安定動作化"
+    "・Windows版を単体.exe（1クリックNSISインストーラー）に再構築し、ZIP解凍不要でそのままインストール可能に改善",
+    "・Windowsの更新ボタンから.exeを直接ダウンロード→自動終了→上書き更新→自動再起動まで完全自動化",
+    "・Windows用マルチ解像度ネイティブアイコン(.ico)を追加し、ダウンロード時のPEヘッダー破損チェックを強化"
   ],
   "downloads": {
     "mac_arm64": {
-      "url": "https://arayashiki.link/apps/bareq/geo-sentinel/GEO-SENTINEL-v3.4.1-mac-AppleSilicon-arm64.dmg",
-      "fileName": "GEO-SENTINEL-v3.4.1-mac-AppleSilicon-arm64.dmg"
+      "url": "https://arayashiki.link/apps/bareq/geo-sentinel/GEO-SENTINEL-v3.4.2-mac-AppleSilicon-arm64.dmg",
+      "fileName": "GEO-SENTINEL-v3.4.2-mac-AppleSilicon-arm64.dmg"
     },
     "mac_x64": {
-      "url": "https://arayashiki.link/apps/bareq/geo-sentinel/GEO-SENTINEL-v3.4.1-mac-Intel-x64.dmg",
-      "fileName": "GEO-SENTINEL-v3.4.1-mac-Intel-x64.dmg"
+      "url": "https://arayashiki.link/apps/bareq/geo-sentinel/GEO-SENTINEL-v3.4.2-mac-Intel-x64.dmg",
+      "fileName": "GEO-SENTINEL-v3.4.2-mac-Intel-x64.dmg"
     },
     "win_x64": {
-      "url": "https://arayashiki.link/apps/bareq/geo-sentinel/GEO-SENTINEL-v3.4.1-win-x64.zip",
-      "fileName": "GEO-SENTINEL-v3.4.1-win-x64.zip"
+      "url": "https://arayashiki.link/apps/bareq/geo-sentinel/GEO-SENTINEL-v3.4.2-win-x64-setup.exe",
+      "fileName": "GEO-SENTINEL-v3.4.2-win-x64-setup.exe"
     }
   }
 }

@@ -1,12 +1,12 @@
 {
   "name": "geo-sentinel",
-  "version": "3.4.1",
-  "description": "GEO-SENTINEL v3.4.1: Zero-Flicker Opaque GPU Renderer, 1024px macOS Tahoe Native Icon, ConoHa Updater & CRT Sub-Monitor",
+  "version": "3.4.2",
+  "description": "GEO-SENTINEL v3.4.2: Standalone Windows 1-Click NSIS (.exe) Installer, Seamless In-App Auto-Updater, Zero-Flicker GPU UI & CRT Sub-Monitor",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "build:mac": "bash scripts/build-mac-locator.sh && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --arm64 --x64 --publish never",
-    "build:win": "electron-builder --win --x64 --publish never",
+    "build:win": "CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win --x64 --publish never",
     "build:mac:arm64": "bash scripts/build-mac-locator.sh && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --arm64 --publish never"
   },
   "keywords": [
@@ -67,16 +67,22 @@
       "x64ArchFiles": "Contents/Resources/GeoLocator.app/Contents/MacOS/GeoLocator"
     },
     "win": {
-      "icon": "assets/icon.png",
+      "icon": "assets/icon.ico",
       "target": [
         {
           "target": "nsis",
           "arch": [
             "x64"
           ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
         }
       ],
-      "artifactName": "${productName}-v${version}-win-${arch}-setup.${ext}",
+      "artifactName": "${productName}-v${version}-win-${arch}.${ext}",
       "verifyUpdateCodeSignature": false
     },
     "dmg": {
@@ -84,10 +90,23 @@
     },
     "afterPack": "scripts/adhoc-sign-mac.js",
     "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
+      "oneClick": true,
+      "perMachine": false,
+      "allowElevation": true,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "shortcutName": "GEO-SENTINEL",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "differentialPackage": false,
+      "unicode": true,
+      "warningsAsErrors": false,
+      "installerLanguages": [
+        "ja_JP",
+        "en_US"
+      ],
+      "language": "1041",
+      "artifactName": "${productName}-v${version}-win-${arch}-setup.${ext}"
     }
   }
 }
