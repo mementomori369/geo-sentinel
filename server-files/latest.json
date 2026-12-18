@@ -1,0 +1,25 @@
+{
+  "app": "GEO-SENTINEL",
+  "version": "3.4.0",
+  "releaseDate": "2026-12-18",
+  "releasePage": "https://arayashiki.link/apps/bareq/geo-sentinel/",
+  "notes": [
+    "・ConoHaサーバー連動のアプリ内アップデート機能（進捗バー・最新判定・完了表示）を追加",
+    "・右下パネルにテレビ風の戦術サブモニター枠（映像・画像・協賛/防災情報スライド・緊急時自動切替）を追加",
+    "・ズーム連動HD地形津波エンジン＆ピン地点リアルタイム被害想定コールアウトを搭載"
+  ],
+  "downloads": {
+    "mac_arm64": {
+      "url": "https://arayashiki.link/apps/bareq/geo-sentinel/GEO-SENTINEL-v3.4.0-mac-AppleSilicon-arm64.dmg",
+      "fileName": "GEO-SENTINEL-v3.4.0-mac-AppleSilicon-arm64.dmg"
+    },
+    "mac_x64": {
+      "url": "https://arayashiki.link/apps/bareq/geo-sentinel/GEO-SENTINEL-v3.4.0-mac-Intel-x64.dmg",
+      "fileName": "GEO-SENTINEL-v3.4.0-mac-Intel-x64.dmg"
+    },
+    "win_x64": {
+      "url": "https://arayashiki.link/apps/bareq/geo-sentinel/GEO-SENTINEL-v3.4.0-win-x64.zip",
+      "fileName": "GEO-SENTINEL-v3.4.0-win-x64.zip"
+    }
+  }
+}

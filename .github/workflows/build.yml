@@ -76,9 +76,8 @@ jobs:
           GEO-SENTINEL (Apple Silicon / M1〜M4 Mac 版) 初回起動ガイド
           ============================================================
           1. DMG を開き、GEO-SENTINEL.app を「アプリケーション」フォルダへコピーしてください。
-          2. 未公証（無料アドホック署名）ビルドの場合、ブラウザ経由のダウンロード直後は
-             macOS の Gatekeeper によりブロックされることがあります。
-          3. 警告が出た場合は、ターミナルで以下のコマンドを1回実行してから起動してください：
+          2. ブラウザからダウンロードした直後は macOS の隔離属性により警告が出る場合があります。
+          3. 警告が出た場合は、ターミナルで以下を1回実行してから起動してください：
 
              xattr -cr /Applications/GEO-SENTINEL.app && open /Applications/GEO-SENTINEL.app
           EOF
@@ -125,7 +124,7 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
-      - name: Prepare Versioned Windows Installer Package
+      - name: Prepare Versioned Windows Installer ZIP Package
         shell: pwsh
         env:
           APP_VER: ${{ needs.meta.outputs.version }}
@@ -142,9 +141,8 @@ jobs:
           GEO-SENTINEL v$($env:APP_VER) (Windows 64bit インストーラー) 初回起動ガイド
           ======================================================================
           1. ZIP をすべて展開してから「GEO-SENTINEL-v$($env:APP_VER)-win-x64-setup.exe」を実行してください。
-          2. 未署名（無料ビルド）のため、初回実行時に「Windows によって PC が保護されました」
-             （SmartScreen）が表示される場合があります。
-          3. その場合は画面左の「詳細情報」をクリックし、「実行」を押してインストールを進めてください。
+          2. 初回実行時に「Windows によって PC が保護されました」（SmartScreen）が出た場合は、
+             画面左の「詳細情報」をクリックし、「実行」を押してインストールを進めてください。
           "@ | Set-Content -Encoding UTF8 "release-win-x64\Win初回起動ガイド.txt"
 
           Get-ChildItem -Path release-win-x64
@@ -152,7 +150,7 @@ jobs:
       - name: Upload Windows Installer Artifact ZIP (v${{ needs.meta.outputs.version }})
         uses: actions/upload-artifact@v6
         with:
-          name: GEO-SENTINEL-v${{ needs.meta.outputs.version }}-win-x64-installer
+          name: GEO-SENTINEL-v${{ needs.meta.outputs.version }}-win-x64
           path: release-win-x64/*
           if-no-files-found: error
 
@@ -167,7 +165,7 @@ jobs:
         with:
           path: artifacts
 
-      - name: Package Windows Installer ZIP & Publish Release
+      - name: Package Windows ZIP & Publish Release
         env:
           GH_TOKEN: ${{ github.token }}
           APP_VER: ${{ needs.meta.outputs.version }}
@@ -176,9 +174,9 @@ jobs:
           mkdir -p release-assets
           cp "artifacts/GEO-SENTINEL-v${APP_VER}-mac-AppleSilicon-arm64/GEO-SENTINEL-v${APP_VER}-mac-AppleSilicon-arm64.dmg" release-assets/
           cp "artifacts/GEO-SENTINEL-v${APP_VER}-mac-Intel-x64/GEO-SENTINEL-v${APP_VER}-mac-Intel-x64.dmg" release-assets/
-          (cd "artifacts/GEO-SENTINEL-v${APP_VER}-win-x64-installer" && zip -r "../../release-assets/GEO-SENTINEL-v${APP_VER}-win-x64-installer.zip" .)
+          (cd "artifacts/GEO-SENTINEL-v${APP_VER}-win-x64" && zip -r "../../release-assets/GEO-SENTINEL-v${APP_VER}-win-x64.zip" .)
 
           gh release create "v${APP_VER}" release-assets/* \
             --title "GEO-SENTINEL v${APP_VER}" \
-            --notes "macOS Apple Silicon (arm64) / macOS Intel (x64) / Windows 64bit Installer ZIP" \
+            --notes "macOS Apple Silicon (arm64) DMG / macOS Intel (x64) DMG / Windows 64bit ZIP" \
             --latest || gh release upload "v${APP_VER}" release-assets/* --clobber

@@ -1,0 +1,41 @@
+{
+  "monitorTitle": "GEO-SENTINEL SUB-MONITOR",
+  "updatedAt": "2026-12-18",
+  "items": [
+    {
+      "channel": "CH-01",
+      "tag": "INFO",
+      "type": "card",
+      "kicker": "GEO-SENTINEL // FREE OPEN DEFENSE",
+      "title": "無料で使える総合防災モニター",
+      "desc": "地震・津波HD浸水・高台ルートを1画面で統合監視。アプリ更新もヘッダーからワンクリック。",
+      "ticker": "CH-01: 最新の防災機能とアップデート情報は arayashiki.link にて公開中。",
+      "durationSec": 12,
+      "ctaLabel": "↗ 公式サイトを見る",
+      "linkUrl": "https://arayashiki.link/apps/bareq/geo-sentinel/"
+    },
+    {
+      "channel": "CH-02",
+      "tag": "SPONSOR",
+      "type": "card",
+      "kicker": "PREPAREDNESS // 協賛・防災装備インフォ",
+      "title": "停電72時間を乗り切るポータブル電源",
+      "desc": "大地震・津波後の停電でも情報端末と照明を守るバックアップ電源＆ソーラーパネル構成。",
+      "ticker": "CH-02 [PR/防災装備]: 映像(MP4)や静止画バナーをここへ設定するとテレビ枠内で自動再生されます。",
+      "durationSec": 14,
+      "ctaLabel": "↗ 装備詳細を見る",
+      "linkUrl": "https://arayashiki.link/apps/bareq/geo-sentinel/"
+    },
+    {
+      "channel": "CH-03",
+      "tag": "PROTOCOL",
+      "type": "card",
+      "kicker": "EMERGENCY // 避難の鉄則",
+      "title": "津波は第2波・第3波で最大化する",
+      "desc": "第1波が引いても絶対に低地や海岸へ戻らず、警報解除まで高台待機を維持してください。",
+      "ticker": "CH-03 [防災ガイド]: 警報・シミュレーター稼働時は自動で緊急画面へ切り替わります。",
+      "durationSec": 12,
+      "linkUrl": ""
+    }
+  ]
+}

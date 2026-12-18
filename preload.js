@@ -19,5 +19,13 @@ contextBridge.exposeInMainWorld('sentinelAPI', {
   exportPdf: (payload) => ipcRenderer.invoke('pdf:export-checksheet', payload),
   aiDiagnose: (payload) => ipcRenderer.invoke('ai:diagnose', payload),
   ollamaListModels: (baseUrl) => ipcRenderer.invoke('ai:ollama-models', baseUrl),
+  getAppInfo: () => ipcRenderer.invoke('app:get-info'),
+  checkUpdate: () => ipcRenderer.invoke('update:check'),
+  downloadUpdate: (payload) => ipcRenderer.invoke('update:download', payload),
+  cancelUpdateDownload: () => ipcRenderer.invoke('update:cancel'),
+  openDownloadedFile: (filePath) => ipcRenderer.invoke('update:open-file', filePath),
+  revealDownloadedFile: (filePath) => ipcRenderer.invoke('update:reveal-file', filePath),
+  onUpdateProgress: (cb) => ipcRenderer.on('update:progress', (_e, data) => cb(data)),
+  fetchMonitorFeed: () => ipcRenderer.invoke('monitor:fetch-feed'),
   onCompactChanged: (cb) => ipcRenderer.on('ui:compact-changed', (_e, state) => cb(state))
 });

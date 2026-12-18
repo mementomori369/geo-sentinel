@@ -1,12 +1,13 @@
 {
   "name": "geo-sentinel",
-  "version": "3.3.2",
-  "description": "GEO-SENTINEL v3.3.2: Versioned Mac (Apple Silicon / Intel) & Windows Installer ZIP CI, Ad-Hoc Signed macOS Builds & Pin Damage Forecast",
+  "version": "3.4.0",
+  "description": "GEO-SENTINEL v3.4.0: ConoHa In-App Updater (Progress/Latest Status), Tactical CRT Sub-Monitor, Viewport-HD Tsunami & Pin Damage Forecast",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build:mac": "electron-builder --mac --arm64 --x64 --publish never",
-    "build:win": "electron-builder --win --x64 --publish never"
+    "build:mac": "bash scripts/build-mac-locator.sh && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --arm64 --x64 --publish never",
+    "build:win": "electron-builder --win --x64 --publish never",
+    "build:mac:arm64": "bash scripts/build-mac-locator.sh && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --arm64 --publish never"
   },
   "keywords": [
     "hazard",

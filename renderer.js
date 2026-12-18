@@ -1,4 +1,4 @@
-// GEO-SENTINEL v3.3.2 Renderer
+// GEO-SENTINEL v3.4.0 Renderer
 (() => {
   const api = window.sentinelAPI;
 
@@ -7035,7 +7035,7 @@
 
   <div class="footer">
     <span>出典: 国土地理院 / 国土交通省重ねるハザードマップ / 防災科研 J-SHIS / 気象庁 / OpenStreetMap</span>
-    <span>GEO-SENTINEL v3.3.2</span>
+    <span>GEO-SENTINEL v3.4.0</span>
   </div>
 </body>
 </html>`;
@@ -7474,6 +7474,10 @@
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if ($('update-modal') && !$('update-modal').classList.contains('hidden')) {
+        $('update-modal').classList.add('hidden');
+        return;
+      }
       if (state.activeQuake) clearQuakeDisplay();
       if (state.activeTsunami) clearTsunamiSim();
       if (state.mapClickMode) setMapClickMode(null);
@@ -7923,6 +7927,422 @@
       state.pinCalloutCollapsed = !state.pinCalloutCollapsed;
       $('btn-pic-toggle').textContent = state.pinCalloutCollapsed ? '＋' : '－';
       if ($('pin-impact-callout')) $('pin-impact-callout').classList.toggle('pic-collapsed', state.pinCalloutCollapsed);
+    });
+  }
+
+  // =========================================================
+  // v3.4.0: ConoHa Update Manager (Progress / Completion / Latest Indicator)
+  // =========================================================
+  const updateState = {
+    currentVersion: '3.4.0',
+    platformLabel: '---',
+    latestInfo: null,
+    isChecking: false,
+    isDownloading: false,
+    downloadedFilePath: '',
+    releasePage: 'https://arayashiki.link/apps/bareq/geo-sentinel/'
+  };
+
+  function formatMb(bytes) {
+    return (Number(bytes || 0) / (1024 * 1024)).toFixed(1);
+  }
+
+  function setUpdateStatusBanner(kind, icon, text) {
+    const b = $('upd-status-banner');
+    if (!b) return;
+    b.className = `upd-status-banner is-${kind}`;
+    if ($('upd-status-icon')) $('upd-status-icon').textContent = icon;
+    if ($('upd-status-text')) $('upd-status-text').textContent = text;
+  }
+
+  function closeUpdateModal() {
+    if ($('update-modal')) $('update-modal').classList.add('hidden');
+  }
+
+  async function runUpdateCheck(silent = false) {
+    if (updateState.isChecking || updateState.isDownloading) return;
+    updateState.isChecking = true;
+    if (!silent) {
+      setUpdateStatusBanner('idle', '↻', 'ConoHa 更新サーバーへ接続し、最新バージョンを確認中...');
+      if ($('upd-new-ver')) $('upd-new-ver').textContent = '...';
+      if ($('upd-release-date')) $('upd-release-date').textContent = '確認中';
+      if ($('btn-upd-download')) $('btn-upd-download').classList.add('hidden');
+      if ($('upd-done-box')) $('upd-done-box').classList.add('hidden');
+      if ($('upd-progress-wrap')) $('upd-progress-wrap').classList.add('hidden');
+    }
+
+    let res = null;
+    try {
+      res = await api.checkUpdate();
+    } catch (e) {
+      res = { ok: false, error: e && e.message ? e.message : '確認エラー' };
+    }
+    updateState.isChecking = false;
+
+    if (!res || !res.ok) {
+      if (!silent) {
+        if ($('upd-new-ver')) $('upd-new-ver').textContent = '取得不可';
+        if ($('upd-release-date')) $('upd-release-date').textContent = '接続エラー';
+        setUpdateStatusBanner('error', '⚠', (res && res.error) ? res.error : '更新サーバーへ接続できませんでした');
+      }
+      return;
+    }
+
+    updateState.latestInfo = res;
+    updateState.currentVersion = res.currentVersion || updateState.currentVersion;
+    updateState.releasePage = res.releasePage || updateState.releasePage;
+
+    if ($('upd-cur-ver')) $('upd-cur-ver').textContent = `v${res.currentVersion}`;
+    if ($('upd-new-ver')) $('upd-new-ver').textContent = `v${res.latestVersion}`;
+    if ($('upd-platform-label')) $('upd-platform-label').textContent = res.platformLabel || updateState.platformLabel;
+    if ($('upd-release-date')) $('upd-release-date').textContent = res.releaseDate ? `公開日 ${res.releaseDate}` : '最新リリース';
+    if ($('upd-source-meta')) $('upd-source-meta').textContent = `接続元: ${res.sourceLabel}`;
+
+    if (res.notes && res.notes.trim()) {
+      if ($('upd-notes-body')) $('upd-notes-body').textContent = res.notes.trim();
+      if ($('upd-notes-box')) $('upd-notes-box').classList.remove('hidden');
+    } else if ($('upd-notes-box')) {
+      $('upd-notes-box').classList.add('hidden');
+    }
+
+    const hdrBtn = $('btn-update-open');
+    const hdrDot = $('update-header-dot');
+    const hdrLbl = $('update-header-label');
+
+    if (res.hasUpdate) {
+      if (hdrBtn) hdrBtn.classList.add('has-update');
+      if (hdrDot) hdrDot.classList.remove('hidden');
+      if (hdrLbl) hdrLbl.textContent = `↻ 更新 v${res.latestVersion}`;
+
+      setUpdateStatusBanner('available', '✦', `新バージョン v${res.latestVersion} が利用可能です！（現在 v${res.currentVersion}）`);
+      if ($('btn-upd-download')) {
+        if (res.downloadUrl) {
+          $('btn-upd-download').textContent = `⬇ v${res.latestVersion} をダウンロード`;
+          $('btn-upd-download').classList.remove('hidden');
+        } else {
+          $('btn-upd-download').classList.add('hidden');
+        }
+      }
+    } else {
+      if (hdrBtn) hdrBtn.classList.remove('has-update');
+      if (hdrDot) hdrDot.classList.add('hidden');
+      if (hdrLbl) hdrLbl.textContent = `↻ v${res.currentVersion}`;
+
+      setUpdateStatusBanner('latest', '✓', `最新バージョン (v${res.currentVersion}) を使用中です。更新の必要はありません。`);
+      if ($('btn-upd-download')) $('btn-upd-download').classList.add('hidden');
+    }
+  }
+
+  async function startUpdateDownload() {
+    const info = updateState.latestInfo;
+    if (!info || !info.downloadUrl || updateState.isDownloading) return;
+    updateState.isDownloading = true;
+    updateState.downloadedFilePath = '';
+
+    if ($('btn-upd-download')) $('btn-upd-download').classList.add('hidden');
+    if ($('btn-upd-recheck')) $('btn-upd-recheck').disabled = true;
+    if ($('btn-upd-cancel')) $('btn-upd-cancel').classList.remove('hidden');
+    if ($('upd-done-box')) $('upd-done-box').classList.add('hidden');
+    if ($('upd-progress-wrap')) $('upd-progress-wrap').classList.remove('hidden');
+    if ($('upd-prog-fill')) $('upd-prog-fill').style.width = '0%';
+    if ($('upd-prog-pct')) $('upd-prog-pct').textContent = '0%';
+    setUpdateStatusBanner('available', '⬇', `v${info.latestVersion} をダウンロード中... (${info.fileName || '更新パッケージ'})`);
+
+    const res = await api.downloadUpdate({ url: info.downloadUrl, fileName: info.fileName });
+    updateState.isDownloading = false;
+    if ($('btn-upd-cancel')) $('btn-upd-cancel').classList.add('hidden');
+    if ($('btn-upd-recheck')) $('btn-upd-recheck').disabled = false;
+
+    if (res && res.ok) {
+      updateState.downloadedFilePath = res.filePath;
+      if ($('upd-prog-fill')) $('upd-prog-fill').style.width = '100%';
+      if ($('upd-prog-pct')) $('upd-prog-pct').textContent = '100%';
+      if ($('upd-prog-label')) $('upd-prog-label').textContent = 'ダウンロード完了';
+      setUpdateStatusBanner('latest', '✓', `更新完了準備OK！v${info.latestVersion} のダウンロードが完了しました`);
+      if ($('upd-done-path')) $('upd-done-path').textContent = `保存先: ${res.filePath}`;
+      if ($('upd-done-box')) $('upd-done-box').classList.remove('hidden');
+      api.notify({
+        title: `GEO-SENTINEL v${info.latestVersion} ダウンロード完了`,
+        body: `${res.fileName} を保存しました。開いてアップデートを完了してください。`,
+        silent: state.muted
+      });
+    } else if (res && res.canceled) {
+      setUpdateStatusBanner('idle', '■', 'ダウンロードをキャンセルしました');
+      if ($('btn-upd-download')) $('btn-upd-download').classList.remove('hidden');
+    } else {
+      setUpdateStatusBanner('error', '⚠', (res && res.error) ? res.error : 'ダウンロードに失敗しました');
+      if ($('btn-upd-download')) $('btn-upd-download').classList.remove('hidden');
+    }
+  }
+
+  if (api && typeof api.onUpdateProgress === 'function') {
+    api.onUpdateProgress((p) => {
+      if (!p) return;
+      if (p.phase === 'connecting') {
+        if ($('upd-prog-label')) $('upd-prog-label').textContent = `サーバー接続中: ${p.fileName || ''}`;
+      } else if (p.phase === 'downloading') {
+        const pct = Math.max(0, Math.min(100, Number(p.percent) || 0));
+        if ($('upd-prog-fill')) $('upd-prog-fill').style.width = `${pct}%`;
+        if ($('upd-prog-pct')) $('upd-prog-pct').textContent = `${pct}%`;
+        if ($('upd-prog-label')) $('upd-prog-label').textContent = `ダウンロード中: ${p.fileName || ''}`;
+        const totStr = p.totalBytes > 0 ? `${formatMb(p.totalBytes)} MB` : '計測中';
+        const spdStr = p.speedKbps > 0 ? ` (${p.speedKbps >= 1024 ? (p.speedKbps / 1024).toFixed(1) + ' MB/s' : p.speedKbps + ' KB/s'})` : '';
+        if ($('upd-prog-detail')) $('upd-prog-detail').textContent = `${formatMb(p.receivedBytes)} MB / ${totStr}${spdStr}`;
+      }
+    });
+  }
+
+  if ($('btn-update-open')) {
+    $('btn-update-open').addEventListener('click', () => {
+      if ($('update-modal')) $('update-modal').classList.remove('hidden');
+      if (!updateState.isDownloading && !updateState.downloadedFilePath) {
+        runUpdateCheck(false);
+      }
+    });
+  }
+  if ($('btn-update-close')) $('btn-update-close').addEventListener('click', closeUpdateModal);
+  if ($('btn-upd-close-bottom')) $('btn-upd-close-bottom').addEventListener('click', closeUpdateModal);
+  if ($('update-modal')) {
+    $('update-modal').addEventListener('click', (e) => {
+      if (e.target === $('update-modal')) closeUpdateModal();
+    });
+  }
+  if ($('btn-upd-recheck')) $('btn-upd-recheck').addEventListener('click', () => {
+    updateState.downloadedFilePath = '';
+    runUpdateCheck(false);
+  });
+  if ($('btn-upd-download')) $('btn-upd-download').addEventListener('click', startUpdateDownload);
+  if ($('btn-upd-cancel')) $('btn-upd-cancel').addEventListener('click', () => api.cancelUpdateDownload());
+  if ($('btn-upd-open-file')) $('btn-upd-open-file').addEventListener('click', () => {
+    if (updateState.downloadedFilePath) api.openDownloadedFile(updateState.downloadedFilePath);
+  });
+  if ($('btn-upd-reveal-file')) $('btn-upd-reveal-file').addEventListener('click', () => {
+    api.revealDownloadedFile(updateState.downloadedFilePath);
+  });
+  if ($('btn-upd-open-page')) $('btn-upd-open-page').addEventListener('click', () => {
+    api.openExternal(updateState.releasePage || 'https://arayashiki.link/apps/bareq/geo-sentinel/');
+  });
+
+  if (api && typeof api.getAppInfo === 'function') {
+    api.getAppInfo().then((info) => {
+      if (!info) return;
+      updateState.currentVersion = info.version || '3.4.0';
+      updateState.platformLabel = info.platformLabel || '---';
+      if ($('upd-cur-ver')) $('upd-cur-ver').textContent = `v${updateState.currentVersion}`;
+      if ($('upd-platform-label')) $('upd-platform-label').textContent = updateState.platformLabel;
+      if ($('update-header-label')) $('update-header-label').textContent = `↻ v${updateState.currentVersion}`;
+      if ($('upd-source-meta') && info.updateUrl) $('upd-source-meta').textContent = `接続先: ${info.updateUrl}`;
+    }).catch(() => {});
+  }
+  // Silent startup check (lights up button dot if newer version is published on ConoHa)
+  setTimeout(() => runUpdateCheck(true), 3200);
+
+  // =========================================================
+  // v3.4.0: Tactical CRT Sub-Monitor Engine (Sponsor / Video / Disaster Info + Emergency Auto-Override)
+  // =========================================================
+  const BUILTIN_MONITOR_ITEMS = [
+    {
+      channel: 'CH-01',
+      tag: 'INFO',
+      type: 'card',
+      kicker: 'GEO-SENTINEL // FREE OPEN DEFENSE',
+      title: '無料で使える防災監視コンソール',
+      desc: '地震P/S波・津波HD地形侵入・時間内高台ルートを1画面で統合監視。ConoHaモニター配信対応。',
+      ticker: 'CH-01: 登録拠点1〜3は自動保存されます。災害前に高台ルートを確認しておきましょう。',
+      durationSec: 12,
+      linkUrl: ''
+    },
+    {
+      channel: 'CH-02',
+      tag: 'GEAR',
+      type: 'card',
+      kicker: 'PREPAREDNESS // 停電・断水対策',
+      title: '大容量ポータブル電源＆ソーラー備蓄',
+      desc: '大規模地震・津波後の停電は72時間以上続くケースも。スマホ・照明・情報端末の電源確保が命綱になります。',
+      ticker: 'CH-02 [備蓄案内]: 飲料水1人1日3L×3日分・モバイル電源・簡易トイレの定期点検を推奨。',
+      durationSec: 12,
+      linkUrl: ''
+    },
+    {
+      channel: 'CH-03',
+      tag: 'PROTOCOL',
+      type: 'card',
+      kicker: 'TSUNAMI // 第2波増幅の鉄則',
+      title: '第1波が引いても絶対に低地へ戻らない',
+      desc: '津波は第2波・第3波で1.2倍以上に増幅することがあります。警報解除まで高台待機を徹底してください。',
+      ticker: 'CH-03 [防災ガイド]: 災害用伝言ダイヤル「171」・web171の使い方を家族で共有しましょう。',
+      durationSec: 12,
+      linkUrl: ''
+    }
+  ];
+
+  const subMonitor = {
+    items: [...BUILTIN_MONITOR_ITEMS],
+    idx: 0,
+    paused: false,
+    collapsed: localStorage.getItem('geo_sentinel_sm_collapsed_v34') === 'true',
+    slideStartedAt: performance.now(),
+    isRemote: false,
+    emergencyActive: false
+  };
+
+  function applySubMonitorCollapsed() {
+    const dock = $('sub-monitor-dock');
+    const btn = $('btn-sm-collapse');
+    if (dock) dock.classList.toggle('is-collapsed', subMonitor.collapsed);
+    if (btn) btn.textContent = subMonitor.collapsed ? '▲' : '▼';
+    localStorage.setItem('geo_sentinel_sm_collapsed_v34', String(subMonitor.collapsed));
+  }
+
+  function renderSubMonitorSlide() {
+    if (!subMonitor.items.length) return;
+    const item = subMonitor.items[subMonitor.idx % subMonitor.items.length];
+    const chCode = item.channel || `CH-0${(subMonitor.idx % 9) + 1}`;
+    const tagTxt = String(item.tag || 'INFO').toUpperCase();
+    const isPr = ['PR', 'SPONSOR', 'AD', 'GEAR'].includes(tagTxt);
+
+    if ($('sm-ch-label')) $('sm-ch-label').textContent = `${chCode} // ${item.type === 'video' ? 'LIVE FEED' : 'BROADCAST'}`;
+    if ($('sm-tag-pill')) {
+      $('sm-tag-pill').textContent = tagTxt;
+      $('sm-tag-pill').className = `sm-tag-pill${isPr ? ' is-pr' : ''}`;
+    }
+
+    const vidEl = $('sm-video');
+    const imgEl = $('sm-image');
+    const overlayEl = $('sm-card-overlay');
+    const ctaEl = $('sm-card-cta');
+
+    if (vidEl) { vidEl.classList.add('hidden'); try { vidEl.pause(); } catch (_) {} }
+    if (imgEl) imgEl.classList.add('hidden');
+    if (overlayEl) overlayEl.classList.remove('has-media-only');
+
+    if (item.type === 'video' && item.mediaUrl && vidEl) {
+      if (vidEl.getAttribute('src') !== item.mediaUrl) {
+        vidEl.src = item.mediaUrl;
+      }
+      vidEl.classList.remove('hidden');
+      vidEl.muted = true;
+      vidEl.play().catch(() => {});
+      if (overlayEl) overlayEl.classList.add('has-media-only');
+    } else if (item.type === 'image' && item.mediaUrl && imgEl) {
+      imgEl.src = item.mediaUrl;
+      imgEl.classList.remove('hidden');
+      if (overlayEl) overlayEl.classList.add('has-media-only');
+    }
+
+    if ($('sm-card-kicker')) $('sm-card-kicker').textContent = item.kicker || `${chCode} // SUB-MONITOR`;
+    if ($('sm-card-title')) $('sm-card-title').textContent = item.title || '';
+    if ($('sm-card-desc')) $('sm-card-desc').textContent = item.desc || '';
+    if (ctaEl) {
+      if (item.linkUrl) {
+        ctaEl.textContent = item.ctaLabel || '↗ 詳細を開く';
+        ctaEl.classList.remove('hidden');
+      } else {
+        ctaEl.classList.add('hidden');
+      }
+    }
+    if ($('sm-source-dot')) $('sm-source-dot').textContent = subMonitor.isRemote ? 'CONOHA' : 'OFFLINE';
+    if ($('sm-ticker-text')) $('sm-ticker-text').textContent = item.ticker || `${item.title} — ${item.desc}`;
+    subMonitor.slideStartedAt = performance.now();
+    if ($('sm-progress-fill')) $('sm-progress-fill').style.width = '0%';
+  }
+
+  function stepSubMonitor(delta) {
+    if (!subMonitor.items.length) return;
+    subMonitor.idx = (subMonitor.idx + delta + subMonitor.items.length) % subMonitor.items.length;
+    renderSubMonitorSlide();
+  }
+
+  async function loadRemoteMonitorFeed() {
+    if (!api || typeof api.fetchMonitorFeed !== 'function') return;
+    try {
+      const res = await api.fetchMonitorFeed();
+      if (res && res.ok && Array.isArray(res.items) && res.items.length > 0) {
+        subMonitor.items = res.items;
+        subMonitor.isRemote = true;
+        subMonitor.idx = 0;
+        renderSubMonitorSlide();
+      }
+    } catch (_) {}
+  }
+
+  function tickSubMonitor() {
+    const isEmergency = Boolean(state.activeQuake || (state.activeTsunami && state.activeTsunami.simData));
+    const dock = $('sub-monitor-dock');
+    const emgEl = $('sm-emergency-screen');
+
+    if (isEmergency !== subMonitor.emergencyActive) {
+      subMonitor.emergencyActive = isEmergency;
+      if (dock) dock.classList.toggle('is-emergency', isEmergency);
+      if (emgEl) emgEl.classList.toggle('hidden', !isEmergency);
+      const vidEl = $('sm-video');
+      if (vidEl) {
+        if (isEmergency) { try { vidEl.pause(); } catch (_) {} }
+        else if (!subMonitor.paused && !vidEl.classList.contains('hidden')) { vidEl.play().catch(() => {}); }
+      }
+    }
+
+    if (isEmergency) {
+      if ($('sm-tag-pill')) {
+        $('sm-tag-pill').textContent = 'ALERT';
+        $('sm-tag-pill').className = 'sm-tag-pill is-emg';
+      }
+      if (state.activeQuake) {
+        if ($('sm-emg-badge')) $('sm-emg-badge').textContent = `⚠ 地震警戒 震度${state.activeQuake.shindo}`;
+        if ($('sm-emg-title')) $('sm-emg-title').textContent = '頭部保護・揺れが収まるまで待機';
+        if ($('sm-emg-desc')) $('sm-emg-desc').textContent = `震源: ${state.activeQuake.place} / M${state.activeQuake.mag}（PR表示は自動停止中）`;
+      } else if (state.activeTsunami) {
+        if ($('sm-emg-badge')) $('sm-emg-badge').textContent = `🌊 津波警戒 ${state.activeTsunami.heightM}m`;
+        if ($('sm-emg-title')) $('sm-emg-title').textContent = '直ちに高台・鉄筋3階以上へ避難';
+        if ($('sm-emg-desc')) $('sm-emg-desc').textContent = `波源: ${state.activeTsunami.place}（PR表示は自動停止中）`;
+      }
+      return;
+    }
+
+    if (subMonitor.paused || subMonitor.collapsed || !subMonitor.items.length) return;
+    const item = subMonitor.items[subMonitor.idx % subMonitor.items.length];
+    const durMs = Math.max(5, Number(item.durationSec) || 12) * 1000;
+    const elapsed = performance.now() - subMonitor.slideStartedAt;
+    const pct = Math.min(100, (elapsed / durMs) * 100);
+    if ($('sm-progress-fill')) $('sm-progress-fill').style.width = `${pct.toFixed(1)}%`;
+    if (elapsed >= durMs) {
+      stepSubMonitor(1);
+    }
+  }
+
+  applySubMonitorCollapsed();
+  renderSubMonitorSlide();
+  setInterval(tickSubMonitor, 250);
+  setTimeout(loadRemoteMonitorFeed, 1800);
+  setInterval(loadRemoteMonitorFeed, 30 * 60 * 1000);
+
+  if ($('btn-sm-prev')) $('btn-sm-prev').addEventListener('click', () => stepSubMonitor(-1));
+  if ($('btn-sm-next')) $('btn-sm-next').addEventListener('click', () => stepSubMonitor(1));
+  if ($('btn-sm-pause')) {
+    $('btn-sm-pause').addEventListener('click', () => {
+      subMonitor.paused = !subMonitor.paused;
+      $('btn-sm-pause').textContent = subMonitor.paused ? '▶' : '⏸';
+      const vidEl = $('sm-video');
+      if (vidEl && !vidEl.classList.contains('hidden')) {
+        if (subMonitor.paused) { try { vidEl.pause(); } catch (_) {} }
+        else { vidEl.play().catch(() => {}); }
+      }
+      if (!subMonitor.paused) subMonitor.slideStartedAt = performance.now();
+    });
+  }
+  if ($('btn-sm-collapse')) {
+    $('btn-sm-collapse').addEventListener('click', () => {
+      subMonitor.collapsed = !subMonitor.collapsed;
+      applySubMonitorCollapsed();
+    });
+  }
+  if ($('sm-viewport')) {
+    $('sm-viewport').addEventListener('click', () => {
+      if (subMonitor.emergencyActive) return;
+      const item = subMonitor.items[subMonitor.idx % subMonitor.items.length];
+      if (item && item.linkUrl && /^https?:\/\//i.test(item.linkUrl)) {
+        api.openExternal(item.linkUrl);
+      }
     });
   }
 

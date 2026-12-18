@@ -112,6 +112,7 @@
         <button id="btn-weather-toggle" class="btn-weather-tactical eva-condense" title="選択地点の天気予報ウィンドウを表示/隠す">☀ 天気予報</button>
         <button id="btn-mute" class="icon-btn" title="警報音 ミュート切替">🔊</button>
         <button id="btn-compact" class="icon-btn" title="コンパクト常駐モード">◱</button>
+        <button id="btn-update-open" class="btn-update-header eva-condense" title="最新バージョンの確認・アップデート (ConoHaサーバー)"><span id="update-header-dot" class="update-dot hidden"></span><span id="update-header-label">↻ 更新</span></button>
         <button id="btn-pdf-open" class="btn-outline eva-condense" title="A4・1枚チェックシートPDF出力">PDF</button>
         <div class="win-controls">
           <button id="win-min" class="win-btn" title="最小化">─</button>
@@ -980,8 +981,134 @@
             <div id="csv-status" class="telemetry-mini"></div>
           </section>
         </div>
+
+        <!-- Tactical CRT Sub-Monitor Dock (v3.4.0: Video / Sponsor / Disaster Info + Emergency Override) -->
+        <section id="sub-monitor-dock" class="sub-monitor-dock">
+          <div class="sm-bezel-head">
+            <div class="sm-head-left">
+              <span id="sm-rec-dot" class="sm-rec-dot"></span>
+              <span id="sm-ch-label" class="sm-ch-label">CH-01 // INFO</span>
+              <span id="sm-tag-pill" class="sm-tag-pill">ONLINE</span>
+            </div>
+            <div class="sm-head-controls">
+              <button id="btn-sm-prev" class="sm-ctrl-btn" title="前のチャンネル">◀</button>
+              <button id="btn-sm-pause" class="sm-ctrl-btn" title="一時停止 / 再生">⏸</button>
+              <button id="btn-sm-next" class="sm-ctrl-btn" title="次のチャンネル">▶</button>
+              <button id="btn-sm-collapse" class="sm-ctrl-btn" title="モニターを折りたたみ / 展開">▼</button>
+            </div>
+          </div>
+
+          <div id="sm-viewport" class="sm-viewport" title="クリックで詳細ページを開く（リンク設定時）">
+            <div class="sm-scanlines"></div>
+            <div class="sm-vignette"></div>
+            <div class="sm-corner sm-tl"></div>
+            <div class="sm-corner sm-tr"></div>
+            <div class="sm-corner sm-bl"></div>
+            <div class="sm-corner sm-br"></div>
+
+            <!-- Live Media Stage (Video / Image / Tactical Broadcast Card) -->
+            <div id="sm-stage" class="sm-stage">
+              <video id="sm-video" class="sm-media hidden" autoplay loop muted playsinline></video>
+              <img id="sm-image" class="sm-media sm-kenburns hidden" alt="SUB-MONITOR" />
+              <div id="sm-card-overlay" class="sm-card-overlay">
+                <div id="sm-card-kicker" class="sm-card-kicker">GEO-SENTINEL BROADCAST // STANDBY</div>
+                <div id="sm-card-title" class="sm-card-title eva-condense">防災インフォ・サブモニター</div>
+                <div id="sm-card-desc" class="sm-card-desc">停電・断水に備える装備チェックと最新情報を自動表示中</div>
+                <div id="sm-card-cta" class="sm-card-cta hidden">↗ 詳細を見る</div>
+              </div>
+            </div>
+
+            <!-- Emergency Auto-Override Overlay (Replaces PR/Info automatically during alerts) -->
+            <div id="sm-emergency-screen" class="sm-emergency-screen hidden">
+              <div class="sm-emg-stripe"></div>
+              <div id="sm-emg-badge" class="sm-emg-badge eva-condense">⚠ EMERGENCY OVERRIDE</div>
+              <div id="sm-emg-title" class="sm-emg-title">緊急プロトコル作動中</div>
+              <div id="sm-emg-desc" class="sm-emg-desc">頭部保護・火元確認・高台避難を最優先してください</div>
+              <div class="sm-emg-stripe"></div>
+            </div>
+
+            <div class="sm-progress-track">
+              <div id="sm-progress-fill" class="sm-progress-fill" style="width:0%"></div>
+            </div>
+          </div>
+
+          <div class="sm-ticker-bar">
+            <span id="sm-source-dot" class="sm-src-tag">SUB-MON</span>
+            <span id="sm-ticker-text" class="sm-ticker-text">GEO-SENTINEL v3.4.0 // 災害監視コンソール稼働中</span>
+          </div>
+        </section>
       </aside>
     </main>
+
+
+    <!-- ConoHa Update Modal (v3.4.0) -->
+    <div id="update-modal" class="modal hidden">
+      <div class="modal-box modal-box-update">
+        <div class="hazard-stripe-bar" style="margin:-20px -20px 16px -20px;"></div>
+        <div class="block-head">
+          <h2 class="section-heading eva-condense"><span class="eva-lead">更</span>新確認・アップデート</h2>
+          <button id="btn-update-close" class="win-btn" title="閉じる (ESC)">✕</button>
+        </div>
+
+        <div class="upd-ver-grid">
+          <div class="upd-ver-card">
+            <div class="upd-ver-label">現在のバージョン</div>
+            <div id="upd-cur-ver" class="upd-ver-num">v3.4.0</div>
+            <div id="upd-platform-label" class="upd-ver-sub">---</div>
+          </div>
+          <div class="upd-ver-arrow">➜</div>
+          <div class="upd-ver-card upd-ver-latest">
+            <div class="upd-ver-label">サーバー最新バージョン</div>
+            <div id="upd-new-ver" class="upd-ver-num">--</div>
+            <div id="upd-release-date" class="upd-ver-sub">確認待機中</div>
+          </div>
+        </div>
+
+        <div id="upd-status-banner" class="upd-status-banner is-idle">
+          <span id="upd-status-icon">↻</span>
+          <span id="upd-status-text">更新サーバー (arayashiki.link) へ接続して確認します...</span>
+        </div>
+
+        <div id="upd-source-meta" class="telemetry-mini" style="margin-top:6px;">
+          接続先: https://arayashiki.link/apps/bareq/geo-sentinel/latest.json
+        </div>
+
+        <div id="upd-notes-box" class="upd-notes-box hidden">
+          <div class="upd-notes-head">更新内容 / RELEASE NOTES</div>
+          <div id="upd-notes-body" class="upd-notes-body"></div>
+        </div>
+
+        <!-- Download Progress Bar -->
+        <div id="upd-progress-wrap" class="upd-progress-wrap hidden">
+          <div class="upd-prog-head">
+            <span id="upd-prog-label">ダウンロード準備中...</span>
+            <span id="upd-prog-pct" class="val-aqua">0%</span>
+          </div>
+          <div class="upd-prog-track">
+            <div id="upd-prog-fill" class="upd-prog-fill" style="width:0%"></div>
+          </div>
+          <div id="upd-prog-detail" class="upd-prog-detail">0.0 MB / -- MB</div>
+        </div>
+
+        <!-- Completed Action Box -->
+        <div id="upd-done-box" class="upd-done-box hidden">
+          <div class="upd-done-title">✓ 更新ファイルのダウンロードが完了しました</div>
+          <div id="upd-done-path" class="upd-done-path">---</div>
+          <div class="btn-grid" style="margin-top:8px;">
+            <button id="btn-upd-open-file" class="btn-aqua eva-condense">▶ インストーラー / ZIPを開く</button>
+            <button id="btn-upd-reveal-file" class="btn-outline">保存フォルダを表示</button>
+          </div>
+        </div>
+
+        <div class="upd-footer-actions">
+          <button id="btn-upd-download" class="btn-aqua eva-condense hidden">⬇ 最新版をダウンロード</button>
+          <button id="btn-upd-cancel" class="btn-danger hidden">■ ダウンロード中止</button>
+          <button id="btn-upd-recheck" class="btn-outline">↻ 再確認</button>
+          <button id="btn-upd-open-page" class="btn-muted">配布ページを開く</button>
+          <button id="btn-upd-close-bottom" class="btn-muted" style="margin-left:auto;">閉じる</button>
+        </div>
+      </div>
+    </div>
 
     <!-- PDF Export Modal -->
     <div id="pdf-modal" class="modal hidden">

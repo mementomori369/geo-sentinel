@@ -2,7 +2,17 @@ const { app, BrowserWindow, Tray, Menu, ipcMain, Notification, dialog, shell, na
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const http = require('http');
+const https = require('https');
+const tls = require('tls');
 const { execFile } = require('child_process');
+
+const CONOHA_BASE_URL = 'https://arayashiki.link/apps/bareq/geo-sentinel/';
+const CONOHA_UPDATE_JSON_URL = `${CONOHA_BASE_URL}latest.json`;
+const CONOHA_MONITOR_JSON_URL = `${CONOHA_BASE_URL}monitor.json`;
+const GITHUB_RELEASES_LATEST_API = 'https://api.github.com/repos/mementomori369/geo-sentinel/releases/latest';
+const GITHUB_RELEASES_PAGE = 'https://github.com/mementomori369/geo-sentinel/releases';
+let activeDownloadAbort = null;
 
 let mainWindow = null;
 let tray = null;
@@ -230,9 +240,9 @@ function writeMacLocatorPlist(plistPath) {
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>3.3.2</string>
+  <string>3.4.0</string>
   <key>CFBundleVersion</key>
-  <string>332</string>
+  <string>340</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
   <key>LSUIElement</key>
@@ -553,7 +563,7 @@ async function fetchIpFallbackLocation() {
       const controller = new AbortController();
       const tid = setTimeout(() => controller.abort(), 5500);
       const res = await net.fetch(p.url, {
-        headers: { 'User-Agent': 'GEO-SENTINEL/3.3.2 (Desktop Disaster Monitor)' },
+        headers: { 'User-Agent': 'GEO-SENTINEL/3.4.0 (Desktop Disaster Monitor)' },
         signal: controller.signal
       });
       clearTimeout(tid);
@@ -639,7 +649,7 @@ ipcMain.handle('api:fetch-json', async (_e, { url, method = 'GET', body = null, 
     const res = await net.fetch(url, {
       method,
       headers: {
-        'User-Agent': 'GEO-SENTINEL/3.3.2 (Desktop Disaster Monitor)',
+        'User-Agent': 'GEO-SENTINEL/3.4.0 (Desktop Disaster Monitor)',
         ...headers
       },
       body: body || undefined,
@@ -904,6 +914,446 @@ ipcMain.handle('ai:diagnose', async (_e, payload = {}) => {
   }
 
   return { ok: false, error: `未対応のプロバイダー: ${provider}` };
+});
+
+
+// =========================================================
+// ConoHa Update Server + Monitor Feed Engine (v3.4.0)
+// Includes targeted ConoHa WING shared-SSL hostname guard & GitHub Releases fallback
+// =========================================================
+function compareSemver(a, b) {
+  const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da > db) return 1;
+    if (da < db) return -1;
+  }
+  return 0;
+}
+
+function buildTlsCheckForHost(hostname) {
+  return (host, cert) => {
+    const stdErr = tls.checkServerIdentity(host, cert);
+    if (!stdErr) return undefined;
+    // Allow ConoHa WING shared certificate (*.conohawing.com) strictly for user's own arayashiki.link host
+    if (hostname === 'arayashiki.link') {
+      const cn = String(cert && cert.subject && cert.subject.CN ? cert.subject.CN : '').toLowerCase();
+      const alt = String(cert && cert.subjectaltname ? cert.subjectaltname : '').toLowerCase();
+      if (cn.includes('conohawing.com') || alt.includes('conohawing.com')) {
+        return undefined;
+      }
+    }
+    return stdErr;
+  };
+}
+
+function httpGetTextWithRedirects(urlStr, timeoutMs = 10000, maxRedirects = 5) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+
+    const doReq = (targetUrl, hopsLeft) => {
+      let parsed;
+      try {
+        parsed = new URL(targetUrl);
+      } catch (e) {
+        return done({ ok: false, error: `不正なURL: ${targetUrl}` });
+      }
+      const isHttps = parsed.protocol === 'https:';
+      const mod = isHttps ? https : http;
+      const reqOpts = {
+        protocol: parsed.protocol,
+        hostname: parsed.hostname,
+        port: parsed.port || (isHttps ? 443 : 80),
+        path: parsed.pathname + parsed.search,
+        method: 'GET',
+        headers: {
+          'User-Agent': `GEO-SENTINEL/${app.getVersion()} (Desktop Disaster Monitor)`,
+          'Accept': 'application/json, text/plain, */*',
+          'Cache-Control': 'no-cache'
+        },
+        timeout: timeoutMs
+      };
+      if (isHttps) {
+        reqOpts.checkServerIdentity = buildTlsCheckForHost(parsed.hostname);
+      }
+
+      const req = mod.request(reqOpts, (res) => {
+        const status = res.statusCode || 0;
+        if ([301, 302, 303, 307, 308].includes(status) && res.headers.location && hopsLeft > 0) {
+          res.resume();
+          const nextUrl = new URL(res.headers.location, targetUrl).toString();
+          return doReq(nextUrl, hopsLeft - 1);
+        }
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf-8');
+          if (status >= 200 && status < 300) {
+            done({ ok: true, status, text });
+          } else {
+            done({ ok: false, status, error: `HTTP ${status}` });
+          }
+        });
+      });
+
+      req.on('timeout', () => {
+        req.destroy(new Error('タイムアウトしました'));
+      });
+      req.on('error', (err) => {
+        done({ ok: false, error: err && err.message ? err.message : '通信エラー' });
+      });
+      req.end();
+    };
+
+    doReq(urlStr, maxRedirects);
+  });
+}
+
+function selectPlatformDownload(downloadsObj = {}) {
+  const plat = process.platform;
+  const arch = process.arch;
+  if (plat === 'darwin') {
+    if (arch === 'arm64') {
+      return downloadsObj.mac_arm64 || downloadsObj.macArm64 || downloadsObj.mac_silicon || downloadsObj.mac || null;
+    }
+    return downloadsObj.mac_x64 || downloadsObj.macX64 || downloadsObj.mac_intel || downloadsObj.mac || null;
+  }
+  if (plat === 'win32') {
+    return downloadsObj.win_x64 || downloadsObj.winX64 || downloadsObj.win_zip || downloadsObj.win || null;
+  }
+  return downloadsObj.linux || downloadsObj.mac_arm64 || null;
+}
+
+function getPlatformLabel() {
+  if (process.platform === 'darwin') {
+    return process.arch === 'arm64' ? 'macOS (Apple Silicon)' : 'macOS (Intel)';
+  }
+  if (process.platform === 'win32') return 'Windows (64bit ZIP)';
+  return `${process.platform} (${process.arch})`;
+}
+
+ipcMain.handle('app:get-info', async () => ({
+  version: app.getVersion(),
+  platform: process.platform,
+  arch: process.arch,
+  platformLabel: getPlatformLabel(),
+  updateUrl: CONOHA_UPDATE_JSON_URL,
+  monitorUrl: CONOHA_MONITOR_JSON_URL,
+  releasePage: GITHUB_RELEASES_PAGE
+}));
+
+ipcMain.handle('update:check', async () => {
+  const currentVersion = app.getVersion();
+  const stamp = Date.now();
+  let conohaErr = '';
+
+  // 1. Primary: Check user's ConoHa server (https://arayashiki.link/apps/bareq/geo-sentinel/latest.json)
+  const cRes = await httpGetTextWithRedirects(`${CONOHA_UPDATE_JSON_URL}?t=${stamp}`, 10000);
+  if (cRes.ok) {
+    try {
+      const data = JSON.parse(cRes.text);
+      const latestVersion = String(data.version || data.latestVersion || '').replace(/^v/i, '').trim();
+      if (latestVersion) {
+        const cmp = compareSemver(latestVersion, currentVersion);
+        const dlEntry = selectPlatformDownload(data.downloads || {});
+        const downloadUrl = typeof dlEntry === 'string' ? dlEntry : (dlEntry && dlEntry.url ? dlEntry.url : '');
+        const sha256 = (dlEntry && typeof dlEntry === 'object' && dlEntry.sha256) ? dlEntry.sha256 : '';
+        const fileName = (dlEntry && typeof dlEntry === 'object' && dlEntry.fileName)
+          ? dlEntry.fileName
+          : (downloadUrl ? decodeURIComponent(path.basename(new URL(downloadUrl).pathname)) : '');
+        return {
+          ok: true,
+          source: 'conoha',
+          sourceLabel: 'ConoHa 更新サーバー (arayashiki.link)',
+          currentVersion,
+          latestVersion,
+          hasUpdate: cmp > 0,
+          isLatest: cmp <= 0,
+          releaseDate: data.releaseDate || data.releasedAt || '',
+          notes: Array.isArray(data.notes) ? data.notes.join('\n') : String(data.notes || data.releaseNotes || ''),
+          downloadUrl,
+          fileName,
+          sha256,
+          releasePage: data.releasePage || CONOHA_BASE_URL,
+          platformLabel: getPlatformLabel()
+        };
+      }
+      conohaErr = 'latest.json に version キーがありません';
+    } catch (e) {
+      conohaErr = `latest.json 解析失敗 (${e.message})`;
+    }
+  } else {
+    conohaErr = cRes.error || 'ConoHa接続エラー';
+  }
+
+  // 2. Fallback: Check GitHub Releases API (mementomori369/geo-sentinel)
+  const gRes = await httpGetTextWithRedirects(GITHUB_RELEASES_LATEST_API, 10000);
+  if (gRes.ok) {
+    try {
+      const rel = JSON.parse(gRes.text);
+      const latestVersion = String(rel.tag_name || rel.name || '').replace(/^v/i, '').trim();
+      if (latestVersion) {
+        const assets = Array.isArray(rel.assets) ? rel.assets : [];
+        let picked = null;
+        if (process.platform === 'darwin') {
+          const want = process.arch === 'arm64' ? ['arm64', 'silicon'] : ['x64', 'intel'];
+          picked = assets.find((a) => {
+            const nm = String(a.name || '').toLowerCase();
+            return nm.endsWith('.dmg') && want.some((k) => nm.includes(k));
+          });
+        } else if (process.platform === 'win32') {
+          picked = assets.find((a) => {
+            const nm = String(a.name || '').toLowerCase();
+            return nm.includes('win') && nm.endsWith('.zip');
+          });
+        }
+        const cmp = compareSemver(latestVersion, currentVersion);
+        return {
+          ok: true,
+          source: 'github',
+          sourceLabel: `GitHub Releases (ConoHa未応答のため自動フォールバック: ${conohaErr})`,
+          currentVersion,
+          latestVersion,
+          hasUpdate: cmp > 0,
+          isLatest: cmp <= 0,
+          releaseDate: rel.published_at ? String(rel.published_at).slice(0, 10) : '',
+          notes: String(rel.body || ''),
+          downloadUrl: picked ? picked.browser_download_url : '',
+          fileName: picked ? picked.name : '',
+          sha256: '',
+          releasePage: rel.html_url || GITHUB_RELEASES_PAGE,
+          platformLabel: getPlatformLabel()
+        };
+      }
+    } catch (_) {}
+  }
+
+  return {
+    ok: false,
+    currentVersion,
+    error: `更新情報を取得できませんでした（ConoHa: ${conohaErr}）`,
+    updateUrl: CONOHA_UPDATE_JSON_URL,
+    releasePage: GITHUB_RELEASES_PAGE,
+    platformLabel: getPlatformLabel()
+  };
+});
+
+ipcMain.handle('update:cancel', async () => {
+  if (typeof activeDownloadAbort === 'function') {
+    activeDownloadAbort();
+    activeDownloadAbort = null;
+    return { ok: true };
+  }
+  return { ok: false };
+});
+
+ipcMain.handle('update:download', async (_e, { url, fileName }) => {
+  if (!url || typeof url !== 'string' || !/^https?:\/\//i.test(url)) {
+    return { ok: false, error: '有効なダウンロードURLがありません' };
+  }
+  if (typeof activeDownloadAbort === 'function') {
+    activeDownloadAbort();
+    activeDownloadAbort = null;
+  }
+
+  const downloadsDir = app.getPath('downloads');
+  let safeName = String(fileName || '').trim();
+  if (!safeName) {
+    try {
+      safeName = decodeURIComponent(path.basename(new URL(url).pathname));
+    } catch (_) {
+      safeName = `GEO-SENTINEL-update-${Date.now()}.zip`;
+    }
+  }
+  safeName = safeName.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+  const destPath = path.join(downloadsDir, safeName);
+  const partPath = `${destPath}.part`;
+
+  const emitProgress = (payload) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('update:progress', payload);
+    }
+  };
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let currentReq = null;
+    let fileStream = null;
+    const cleanupPart = () => {
+      try { if (fileStream) fileStream.close(); } catch (_) {}
+      try { if (fs.existsSync(partPath)) fs.unlinkSync(partPath); } catch (_) {}
+    };
+    const finish = (res) => {
+      if (settled) return;
+      settled = true;
+      activeDownloadAbort = null;
+      resolve(res);
+    };
+
+    activeDownloadAbort = () => {
+      if (currentReq) {
+        try { currentReq.destroy(); } catch (_) {}
+      }
+      cleanupPart();
+      emitProgress({ phase: 'canceled', percent: 0, fileName: safeName });
+      finish({ ok: false, canceled: true, error: 'ダウンロードをキャンセルしました' });
+    };
+
+    const startDownload = (targetUrl, hopsLeft) => {
+      let parsed;
+      try {
+        parsed = new URL(targetUrl);
+      } catch (_) {
+        cleanupPart();
+        return finish({ ok: false, error: `ダウンロードURL不正: ${targetUrl}` });
+      }
+      const isHttps = parsed.protocol === 'https:';
+      const mod = isHttps ? https : http;
+      const reqOpts = {
+        protocol: parsed.protocol,
+        hostname: parsed.hostname,
+        port: parsed.port || (isHttps ? 443 : 80),
+        path: parsed.pathname + parsed.search,
+        method: 'GET',
+        headers: {
+          'User-Agent': `GEO-SENTINEL/${app.getVersion()} (Updater)`,
+          'Cache-Control': 'no-cache'
+        },
+        timeout: 30000
+      };
+      if (isHttps) {
+        reqOpts.checkServerIdentity = buildTlsCheckForHost(parsed.hostname);
+      }
+
+      emitProgress({ phase: 'connecting', percent: 0, receivedBytes: 0, totalBytes: 0, speedKbps: 0, fileName: safeName });
+
+      currentReq = mod.request(reqOpts, (res) => {
+        const status = res.statusCode || 0;
+        if ([301, 302, 303, 307, 308].includes(status) && res.headers.location && hopsLeft > 0) {
+          res.resume();
+          const nextUrl = new URL(res.headers.location, targetUrl).toString();
+          return startDownload(nextUrl, hopsLeft - 1);
+        }
+        if (status < 200 || status >= 300) {
+          res.resume();
+          cleanupPart();
+          emitProgress({ phase: 'error', error: `HTTP ${status}`, fileName: safeName });
+          return finish({ ok: false, error: `ダウンロード失敗 (HTTP ${status})` });
+        }
+
+        const totalBytes = parseInt(res.headers['content-length'] || '0', 10) || 0;
+        let receivedBytes = 0;
+        const startedAt = Date.now();
+        let lastEmitAt = 0;
+
+        try {
+          fileStream = fs.createWriteStream(partPath);
+        } catch (err) {
+          res.resume();
+          return finish({ ok: false, error: `保存ファイル作成失敗: ${err.message}` });
+        }
+
+        fileStream.on('error', (err) => {
+          cleanupPart();
+          emitProgress({ phase: 'error', error: err.message, fileName: safeName });
+          finish({ ok: false, error: `書き込みエラー: ${err.message}` });
+        });
+
+        res.on('data', (chunk) => {
+          receivedBytes += chunk.length;
+          const now = Date.now();
+          if (now - lastEmitAt >= 90) {
+            lastEmitAt = now;
+            const elapsedSec = Math.max(0.1, (now - startedAt) / 1000);
+            const speedKbps = Math.round((receivedBytes / 1024) / elapsedSec);
+            const percent = totalBytes > 0 ? Math.min(99, Math.round((receivedBytes / totalBytes) * 100)) : 0;
+            emitProgress({ phase: 'downloading', receivedBytes, totalBytes, percent, speedKbps, fileName: safeName });
+          }
+        });
+
+        res.pipe(fileStream);
+
+        fileStream.on('finish', () => {
+          if (settled) return;
+          fileStream.close(() => {
+            try {
+              if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+              fs.renameSync(partPath, destPath);
+            } catch (err) {
+              cleanupPart();
+              emitProgress({ phase: 'error', error: err.message, fileName: safeName });
+              return finish({ ok: false, error: `ファイル確定エラー: ${err.message}` });
+            }
+            emitProgress({ phase: 'completed', receivedBytes, totalBytes: totalBytes || receivedBytes, percent: 100, speedKbps: 0, fileName: safeName, filePath: destPath });
+            finish({ ok: true, filePath: destPath, fileName: safeName, sizeBytes: receivedBytes });
+          });
+        });
+      });
+
+      currentReq.on('timeout', () => {
+        currentReq.destroy(new Error('ダウンロードがタイムアウトしました'));
+      });
+      currentReq.on('error', (err) => {
+        if (settled) return;
+        cleanupPart();
+        const msg = err && err.message ? err.message : 'ネットワークエラー';
+        emitProgress({ phase: 'error', error: msg, fileName: safeName });
+        finish({ ok: false, error: `ダウンロードエラー: ${msg}` });
+      });
+      currentReq.end();
+    };
+
+    startDownload(url, 6);
+  });
+});
+
+ipcMain.handle('update:open-file', async (_e, filePath) => {
+  try {
+    if (!filePath || typeof filePath !== 'string') return { ok: false, error: 'パス未指定' };
+    const resolved = path.resolve(filePath);
+    const dlDir = path.resolve(app.getPath('downloads'));
+    if (!resolved.startsWith(dlDir) || !fs.existsSync(resolved)) {
+      return { ok: false, error: 'ダウンロードファイルが見つかりません' };
+    }
+    const errMsg = await shell.openPath(resolved);
+    if (errMsg) return { ok: false, error: errMsg };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err.message || 'ファイル起動失敗' };
+  }
+});
+
+ipcMain.handle('update:reveal-file', async (_e, filePath) => {
+  try {
+    if (filePath && fs.existsSync(filePath)) {
+      shell.showItemInFolder(filePath);
+      return { ok: true };
+    }
+    shell.openPath(app.getPath('downloads'));
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle('monitor:fetch-feed', async () => {
+  const res = await httpGetTextWithRedirects(`${CONOHA_MONITOR_JSON_URL}?t=${Date.now()}`, 6500);
+  if (!res.ok) return { ok: false, error: res.error || 'feed unavailable' };
+  try {
+    const data = JSON.parse(res.text);
+    const items = Array.isArray(data && data.items) ? data.items : [];
+    return { ok: true, items, title: data.monitorTitle || 'TACTICAL SUB-MONITOR' };
+  } catch (e) {
+    return { ok: false, error: 'monitor.json parse error' };
+  }
 });
 
 app.whenReady().then(() => {
