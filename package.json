@@ -1,7 +1,7 @@
 {
   "name": "geo-sentinel",
-  "version": "3.4.0",
-  "description": "GEO-SENTINEL v3.4.0: ConoHa In-App Updater (Progress/Latest Status), Tactical CRT Sub-Monitor, Viewport-HD Tsunami & Pin Damage Forecast",
+  "version": "3.4.1",
+  "description": "GEO-SENTINEL v3.4.1: Zero-Flicker Opaque GPU Renderer, 1024px macOS Tahoe Native Icon, ConoHa Updater & CRT Sub-Monitor",
   "main": "main.js",
   "scripts": {
     "start": "electron .",

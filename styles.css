@@ -21,7 +21,7 @@
 
 html, body {
   width: 100%; height: 100%; overflow: hidden;
-  background: transparent; color: var(--text-main);
+  background: #050609; color: var(--text-main);
   font-family: var(--font-serif); font-size: var(--base-font);
   user-select: none; -webkit-font-smoothing: antialiased;
 }
@@ -46,8 +46,7 @@ html, body {
   display: flex; flex-direction: column;
   background: rgba(5, 6, 9, var(--bg-alpha));
   border: 1.5px solid var(--border-accent);
-  border-radius: 6px; overflow: hidden;
-  backdrop-filter: blur(18px);
+  border-radius: 0; overflow: hidden;
 }
 
 .bg-grid-overlay {
@@ -243,7 +242,7 @@ button { font-family: var(--font-serif); font-weight: 800; cursor: pointer; tran
   position: relative; z-index: 10; flex: 1;
   display: grid; grid-template-columns: 344px 1fr 395px; min-height: 0;
 }
-.panel { display: flex; flex-direction: column; background: rgba(7, 8, 13, 0.78); min-height: 0; }
+.panel { display: flex; flex-direction: column; background: rgba(7, 8, 13, 0.92); min-height: 0; contain: layout paint; }
 .panel-left { border-right: 1px solid var(--border-accent); }
 .panel-right { border-left: 1px solid var(--border-accent); }
 
@@ -470,7 +469,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
 .empty-msg { font-size: calc(var(--base-font) * 0.86); color: var(--text-dim); line-height: 1.6; }
 
 /* Map Stage & GPU Filters */
-.map-stage { position: relative; width: 100%; height: 100%; overflow: hidden; background: #030407; }
+.map-stage { position: relative; width: 100%; height: 100%; overflow: hidden; background: #030407; isolation: isolate; contain: layout paint; }
 #map { width: 100%; height: 100%; background: #030407; }
 
 .tile-gpu-neon { filter: url(#gpu-map-neon); }
@@ -556,7 +555,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
   position: absolute; top: 10px; left: 10px; right: 10px; z-index: 650;
   background: rgba(12, 4, 7, 0.88); border: 1.5px solid var(--danger);
   box-shadow: 0 6px 28px rgba(255, 0, 43, 0.45);
-  backdrop-filter: blur(10px); overflow: hidden;
+  overflow: hidden;
 }
 .quake-stripe-top, .quake-stripe-bottom {
   height: 5px; width: 100%;
@@ -786,7 +785,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
   background: rgba(7, 9, 14, 0.93);
   border: 1.5px solid var(--accent);
   box-shadow: 0 0 24px rgba(var(--accent-rgb), 0.35), inset 0 0 14px rgba(var(--accent-rgb), 0.12);
-  backdrop-filter: blur(14px);
+  background: rgba(7, 9, 14, 0.96);
   padding: var(--wh-pad);
   display: flex;
   flex-direction: column;
@@ -1225,7 +1224,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
   background: rgba(4, 14, 24, 0.88);
   border: 1.5px solid #00f0ff;
   box-shadow: 0 6px 28px rgba(0, 240, 255, 0.4);
-  backdrop-filter: blur(10px);
+  background: rgba(4, 14, 24, 0.95);
   overflow: hidden;
 }
 
@@ -2030,7 +2029,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
   border: 1.5px solid #00f0ff;
   border-left: 4px solid #00f0ff;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.72), 0 0 20px rgba(0, 240, 255, 0.28);
-  backdrop-filter: blur(12px);
+  background: rgba(6, 9, 15, 0.96);
   padding: 8px 10px;
   color: #f8fafc;
   pointer-events: auto;
@@ -2435,6 +2434,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
    ======================================================== */
 .sub-monitor-dock {
   flex-shrink: 0;
+  contain: layout paint;
   background: linear-gradient(180deg, #0d1017 0%, #06080d 100%);
   border-top: 2px solid var(--border-accent);
   padding: 7px 10px 6px 10px;
@@ -2699,9 +2699,13 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
   z-index: 10;
 }
 .sm-progress-fill {
+  width: 100%;
   height: 100%;
   background: #00f0ff;
-  transition: width 0.25s linear;
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 0.25s linear;
+  will-change: transform;
 }
 
 .sm-ticker-bar {

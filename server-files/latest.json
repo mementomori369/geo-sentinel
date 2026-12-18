@@ -1,25 +1,25 @@
 {
   "app": "GEO-SENTINEL",
-  "version": "3.4.0",
+  "version": "3.4.1",
   "releaseDate": "2026-12-18",
   "releasePage": "https://arayashiki.link/apps/bareq/geo-sentinel/",
   "notes": [
-    "・ConoHaサーバー連動のアプリ内アップデート機能（進捗バー・最新判定・完了表示）を追加",
-    "・右下パネルにテレビ風の戦術サブモニター枠（映像・画像・協賛/防災情報スライド・緊急時自動切替）を追加",
-    "・ズーム連動HD地形津波エンジン＆ピン地点リアルタイム被害想定コールアウトを搭載"
+    "・UIのチラつきを根本修正（透明ウィンドウ＋ネストbackdrop-filter＋常時60fps描画の競合を解消）",
+    "・macOS Tahoe対応の1024×1024完全不透明8bit RGBアイコンへ刷新し、白い枠・台紙が出ないよう修正",
+    "・サブモニター進捗バーをGPU合成(scaleX)化し、アイドル時の画面再描画ゼロで省電力・安定動作化"
   ],
   "downloads": {
     "mac_arm64": {
-      "url": "https://arayashiki.link/apps/bareq/geo-sentinel/GEO-SENTINEL-v3.4.0-mac-AppleSilicon-arm64.dmg",
-      "fileName": "GEO-SENTINEL-v3.4.0-mac-AppleSilicon-arm64.dmg"
+      "url": "https://arayashiki.link/apps/bareq/geo-sentinel/GEO-SENTINEL-v3.4.1-mac-AppleSilicon-arm64.dmg",
+      "fileName": "GEO-SENTINEL-v3.4.1-mac-AppleSilicon-arm64.dmg"
     },
     "mac_x64": {
-      "url": "https://arayashiki.link/apps/bareq/geo-sentinel/GEO-SENTINEL-v3.4.0-mac-Intel-x64.dmg",
-      "fileName": "GEO-SENTINEL-v3.4.0-mac-Intel-x64.dmg"
+      "url": "https://arayashiki.link/apps/bareq/geo-sentinel/GEO-SENTINEL-v3.4.1-mac-Intel-x64.dmg",
+      "fileName": "GEO-SENTINEL-v3.4.1-mac-Intel-x64.dmg"
     },
     "win_x64": {
-      "url": "https://arayashiki.link/apps/bareq/geo-sentinel/GEO-SENTINEL-v3.4.0-win-x64.zip",
-      "fileName": "GEO-SENTINEL-v3.4.0-win-x64.zip"
+      "url": "https://arayashiki.link/apps/bareq/geo-sentinel/GEO-SENTINEL-v3.4.1-win-x64.zip",
+      "fileName": "GEO-SENTINEL-v3.4.1-win-x64.zip"
     }
   }
 }

@@ -57,8 +57,8 @@ function createWindow() {
     minWidth: 460,
     minHeight: 360,
     frame: false,
-    transparent: true,
-    backgroundColor: '#00000000',
+    transparent: false,
+    backgroundColor: '#050609',
     hasShadow: true,
     show: false,
     icon: path.join(__dirname, 'assets', 'icon.png'),
@@ -240,9 +240,9 @@ function writeMacLocatorPlist(plistPath) {
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>3.4.0</string>
+  <string>3.4.1</string>
   <key>CFBundleVersion</key>
-  <string>340</string>
+  <string>341</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
   <key>LSUIElement</key>
@@ -563,7 +563,7 @@ async function fetchIpFallbackLocation() {
       const controller = new AbortController();
       const tid = setTimeout(() => controller.abort(), 5500);
       const res = await net.fetch(p.url, {
-        headers: { 'User-Agent': 'GEO-SENTINEL/3.4.0 (Desktop Disaster Monitor)' },
+        headers: { 'User-Agent': 'GEO-SENTINEL/3.4.1 (Desktop Disaster Monitor)' },
         signal: controller.signal
       });
       clearTimeout(tid);
@@ -649,7 +649,7 @@ ipcMain.handle('api:fetch-json', async (_e, { url, method = 'GET', body = null, 
     const res = await net.fetch(url, {
       method,
       headers: {
-        'User-Agent': 'GEO-SENTINEL/3.4.0 (Desktop Disaster Monitor)',
+        'User-Agent': 'GEO-SENTINEL/3.4.1 (Desktop Disaster Monitor)',
         ...headers
       },
       body: body || undefined,
@@ -1358,7 +1358,7 @@ ipcMain.handle('monitor:fetch-feed', async () => {
 
 app.whenReady().then(() => {
   setupTileCorsHeaders();
-  if (process.platform === 'darwin' && app.dock) {
+  if (process.platform === 'darwin' && app.dock && !app.isPackaged) {
     try {
       app.dock.setIcon(path.join(__dirname, 'assets', 'icon.png'));
     } catch (_) {}

@@ -33,9 +33,9 @@ cat > "$PLIST" <<'EOF'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>3.4.0</string>
+  <string>3.4.1</string>
   <key>CFBundleVersion</key>
-  <string>340</string>
+  <string>341</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
   <key>LSUIElement</key>

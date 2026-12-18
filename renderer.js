@@ -1,4 +1,4 @@
-// GEO-SENTINEL v3.4.0 Renderer
+// GEO-SENTINEL v3.4.1 Renderer
 (() => {
   const api = window.sentinelAPI;
 
@@ -4012,19 +4012,30 @@
     $('wh-apparent').textContent = `体感 ${feels}℃`;
   }
 
-  function animateWeatherMiniFx() {
+  let whCanvasBoxW = 58;
+  let whCanvasBoxH = 48;
+  let whLastDrawAt = 0;
+
+  function animateWeatherMiniFx(nowTs) {
     if (!whCtx || !state.weather || $('weather-hud').classList.contains('hidden')) {
       requestAnimationFrame(animateWeatherMiniFx);
       return;
     }
-    const cw = Math.max(36, Math.round(whCanvas.clientWidth || 84));
-    const ch = Math.max(32, Math.round(whCanvas.clientHeight || 68));
+    const nowMs = typeof nowTs === 'number' ? nowTs : performance.now();
+    if (nowMs - whLastDrawAt < 42) {
+      requestAnimationFrame(animateWeatherMiniFx);
+      return;
+    }
+    whLastDrawAt = nowMs;
+
+    const cw = Math.max(36, whCanvasBoxW);
+    const ch = Math.max(32, whCanvasBoxH);
     if (whCanvas.width !== cw || whCanvas.height !== ch) {
       whCanvas.width = cw;
       whCanvas.height = ch;
     }
 
-    const t = performance.now() / 1000;
+    const t = nowMs / 1000;
     const scale = Math.min(cw / 92, ch / 76);
     whCtx.clearRect(0, 0, cw, ch);
 
@@ -6218,9 +6229,30 @@
     return Math.abs(centerPt.y - offsetPt.y);
   }
 
+  let fxCanvasHasContent = false;
+
   function animateFx() {
+    const hasAnyFx = Boolean(
+      state.rainParticlesEnabled ||
+      (state.tsunamiPeak && state.hasTarget) ||
+      state.activeQuake ||
+      (state.isDraggingPoint && state.dragLat !== null && state.dragLng !== null) ||
+      (state.activeTsunami && state.activeTsunami.simData) ||
+      state.flightAnim
+    );
+
+    if (!hasAnyFx) {
+      if (fxCanvasHasContent) {
+        fxCtx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+        fxCanvasHasContent = false;
+      }
+      requestAnimationFrame(animateFx);
+      return;
+    }
+
     const now = performance.now();
     fxCtx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+    fxCanvasHasContent = true;
 
     if (state.rainParticlesEnabled) {
       fxCtx.strokeStyle = 'rgba(0, 240, 255, 0.45)';
@@ -7035,7 +7067,7 @@
 
   <div class="footer">
     <span>出典: 国土地理院 / 国土交通省重ねるハザードマップ / 防災科研 J-SHIS / 気象庁 / OpenStreetMap</span>
-    <span>GEO-SENTINEL v3.4.0</span>
+    <span>GEO-SENTINEL v3.4.1</span>
   </div>
 </body>
 </html>`;
@@ -7654,6 +7686,8 @@
       whEl.style.setProperty('--wh-val-size', `${valSize}px`);
       whEl.style.setProperty('--wh-label-size', `${labelSize}px`);
       whEl.style.setProperty('--wh-sub-size', `${subSize}px`);
+      whCanvasBoxW = canvasW;
+      whCanvasBoxH = canvasH;
       whEl.style.setProperty('--wh-canvas-w', `${canvasW}px`);
       whEl.style.setProperty('--wh-canvas-h', `${canvasH}px`);
     }
@@ -7934,7 +7968,7 @@
   // v3.4.0: ConoHa Update Manager (Progress / Completion / Latest Indicator)
   // =========================================================
   const updateState = {
-    currentVersion: '3.4.0',
+    currentVersion: '3.4.1',
     platformLabel: '---',
     latestInfo: null,
     isChecking: false,
@@ -8126,7 +8160,7 @@
   if (api && typeof api.getAppInfo === 'function') {
     api.getAppInfo().then((info) => {
       if (!info) return;
-      updateState.currentVersion = info.version || '3.4.0';
+      updateState.currentVersion = info.version || '3.4.1';
       updateState.platformLabel = info.platformLabel || '---';
       if ($('upd-cur-ver')) $('upd-cur-ver').textContent = `v${updateState.currentVersion}`;
       if ($('upd-platform-label')) $('upd-platform-label').textContent = updateState.platformLabel;
@@ -8244,7 +8278,7 @@
     if ($('sm-source-dot')) $('sm-source-dot').textContent = subMonitor.isRemote ? 'CONOHA' : 'OFFLINE';
     if ($('sm-ticker-text')) $('sm-ticker-text').textContent = item.ticker || `${item.title} — ${item.desc}`;
     subMonitor.slideStartedAt = performance.now();
-    if ($('sm-progress-fill')) $('sm-progress-fill').style.width = '0%';
+    if ($('sm-progress-fill')) $('sm-progress-fill').style.transform = 'scaleX(0)';
   }
 
   function stepSubMonitor(delta) {
@@ -8304,7 +8338,7 @@
     const durMs = Math.max(5, Number(item.durationSec) || 12) * 1000;
     const elapsed = performance.now() - subMonitor.slideStartedAt;
     const pct = Math.min(100, (elapsed / durMs) * 100);
-    if ($('sm-progress-fill')) $('sm-progress-fill').style.width = `${pct.toFixed(1)}%`;
+    if ($('sm-progress-fill')) $('sm-progress-fill').style.transform = `scaleX(${(pct / 100).toFixed(4)})`;
     if (elapsed >= durMs) {
       stepSubMonitor(1);
     }
